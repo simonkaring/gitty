@@ -332,6 +332,7 @@ impl Repository {
                     head: state.session.head.clone(),
                     head_ref: state.session.head_ref.clone(),
                     fingerprint: "bare".into(),
+                    index_fingerprint: "bare".into(),
                     warning: None,
                 }
             } else {

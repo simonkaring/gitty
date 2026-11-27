@@ -71,6 +71,11 @@ describe('write lifecycle', () => {
     expect(outcome).toEqual({ error: 'Hook failed after updating HEAD' });
     expect(invoke).toHaveBeenCalledExactlyOnceWith('repository_create_commit', { handle: 's', message: 'A commit' });
   });
+  it('pins a commit to the reviewed staged changes when the status provides them', async () => {
+    const invoke = vi.fn().mockResolvedValue({ oid: 'new' }) as typeof native;
+    await writeAndRefresh('s', { kind: 'commit', message: 'C', expectedIndexFingerprint: 'idx' }, async () => {}, () => true, invoke);
+    expect(invoke).toHaveBeenLastCalledWith('repository_create_commit', { handle: 's', message: 'C', expectedIndexFingerprint: 'idx' });
+  });
   it('distinguishes a confirmed commit from a failed refresh', async () => {
     const invoke = vi.fn().mockResolvedValue({ oid: 'new-head' }) as typeof native;
     const result = await writeAndRefresh('s', { kind: 'commit', message: 'Title\n\nBody' }, async () => { throw new Error('Snapshot unavailable'); }, () => true, invoke);

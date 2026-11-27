@@ -165,7 +165,7 @@ impl Repository {
         Ok(output.stdout)
     }
 
-    fn terminal_head(&self) -> Result<(Option<String>, Option<String>)> {
+    pub(crate) fn terminal_head(&self) -> Result<(Option<String>, Option<String>)> {
         let output = self.check(&["symbolic-ref", "--quiet", "HEAD"])?;
         let reference = match output.code {
             Some(0) => Some(
@@ -427,7 +427,7 @@ impl Service {
                     },
                 )?
             } else {
-                repo.create_commit(message, review.identity.as_ref())?
+                repo.create_commit(message, review.identity.as_ref(), None)?
             };
             let matches = repo
                 .check(&["ls-tree", "-r", "-z", &commit.oid])

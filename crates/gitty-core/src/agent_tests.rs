@@ -251,6 +251,58 @@ fn malformed_line_indices_never_fall_back_to_whole_hunk_staging() {
 }
 
 #[test]
+fn agent_watch_reports_changes_and_commit_pins_the_reviewed_index() {
+    use crate::tests::{commit, git, init};
+    use std::time::{Duration, Instant};
+
+    let repo = init();
+    std::fs::write(repo.path().join("file.txt"), "base\n").unwrap();
+    commit(repo.path(), "base");
+    let data = tempfile::tempdir().unwrap();
+    let service = AgentService::new(data.path().to_owned());
+    let opened = service
+        .dispatch(
+            "repository_open",
+            json!({"location":{"kind":"native","path":repo.path()}}),
+        )
+        .unwrap();
+    let handle = opened["session"]["handle"].as_str().unwrap();
+    let watch = service
+        .dispatch("repository_watch", json!({"handle":handle}))
+        .unwrap();
+    assert_eq!(watch["active"], true, "{watch}");
+    std::fs::write(repo.path().join("file.txt"), "changed\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let changed = loop {
+        let event = service
+            .next_event(deadline.saturating_duration_since(Instant::now()))
+            .expect("repository_changed within 10 s");
+        if event.event.kind == "repository_changed" {
+            break event;
+        }
+    };
+    assert_eq!(changed.event.data["handle"], handle);
+
+    service
+        .dispatch(
+            "repository_stage",
+            json!({"handle":handle,"paths":["file.txt"]}),
+        )
+        .unwrap();
+    let status = service
+        .dispatch("repository_status", json!({"handle":handle}))
+        .unwrap();
+    let created = service
+        .dispatch(
+            "repository_create_commit",
+            json!({"handle":handle,"message":"reviewed","expectedIndexFingerprint":status["indexFingerprint"]}),
+        )
+        .unwrap();
+    assert_eq!(created["oid"], git(repo.path(), &["rev-parse", "HEAD"]));
+    service.shutdown();
+}
+
+#[test]
 fn malformed_amend_flags_never_default_to_a_wider_rewrite() {
     use crate::tests::{commit, git, init};
 

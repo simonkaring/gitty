@@ -2006,7 +2006,7 @@ fn selected_commit_profile_only_overrides_commit_identity_and_amend_preserves_au
     std::fs::write(d.path().join("first"), "first").unwrap();
     service.stage(&handle, &paths(&["first"])).unwrap();
     let first = service
-        .create_commit_with_identity(&handle, "selected", Some(&selected))
+        .create_commit_with_identity(&handle, "selected", Some(&selected), None)
         .unwrap();
     assert_eq!(
         git(
@@ -2072,7 +2072,7 @@ fn selected_commit_profile_only_overrides_commit_identity_and_amend_preserves_au
     ] {
         assert_eq!(
             service
-                .create_commit_with_identity(&handle, "rejected", Some(&invalid))
+                .create_commit_with_identity(&handle, "rejected", Some(&invalid), None)
                 .unwrap_err()
                 .code,
             "invalidRequest"
@@ -2868,6 +2868,80 @@ fn configured_hooks_and_signing_run_and_their_failures_preserve_the_index() {
     assert_eq!(created.oid, git(d.path(), &["rev-parse", "HEAD"]));
     // The post-commit hook runs after the commit; the reported ID is what HEAD is.
     assert_ne!(created.oid, head);
+}
+
+#[test]
+fn reviewed_commit_pins_head_branch_and_staged_content() {
+    let d = init();
+    let (service, _data, handle) = service_for(d.path());
+    let repo = service.repo(&handle).unwrap();
+    let head = || git(d.path(), &["rev-parse", "HEAD"]);
+    let commit = |message: &str, reviewed: &str| {
+        service.create_commit_with_identity(&handle, message, None, Some(reviewed))
+    };
+    // An unborn branch can be pinned too.
+    for (name, content) in [("keep", "keep\n"), ("old", "old\n"), ("gone", "gone\n")] {
+        std::fs::write(d.path().join(name), content).unwrap();
+    }
+    service
+        .stage(&handle, &paths(&["keep", "old", "gone"]))
+        .unwrap();
+    commit("root", &repo.status().unwrap().index_fingerprint).unwrap();
+
+    // A staged rename, deletion, edit and addition match the commit they produce.
+    git(d.path(), &["mv", "old", "new"]);
+    git(d.path(), &["rm", "-q", "gone"]);
+    std::fs::write(d.path().join("keep"), "edited\n").unwrap();
+    std::fs::write(d.path().join("added"), "added\n").unwrap();
+    service.stage(&handle, &paths(&["keep", "added"])).unwrap();
+    let status = repo.status().unwrap();
+    assert!(status.entries.iter().any(|e| e.index_status == "R"));
+    let reviewed = status.index_fingerprint;
+    // Staged after review: refused, nothing committed. Unstaging it restores the review.
+    std::fs::write(d.path().join("late"), "late\n").unwrap();
+    git(d.path(), &["add", "late"]);
+    let before = head();
+    assert_eq!(
+        commit("stale", &reviewed).unwrap_err().code,
+        "staleOperation"
+    );
+    assert_eq!(head(), before);
+    git(d.path(), &["rm", "-q", "--cached", "late"]);
+    assert_eq!(commit("reviewed", &reviewed).unwrap().oid, head());
+
+    // Restaging different content under the same status letters is a change.
+    std::fs::write(d.path().join("keep"), "one\n").unwrap();
+    service.stage(&handle, &paths(&["keep"])).unwrap();
+    let reviewed = repo.status().unwrap().index_fingerprint;
+    std::fs::write(d.path().join("keep"), "two\n").unwrap();
+    git(d.path(), &["add", "keep"]);
+    assert_eq!(
+        commit("restaged", &reviewed).unwrap_err().code,
+        "staleOperation"
+    );
+    // So is the same HEAD on another branch.
+    let reviewed = repo.status().unwrap().index_fingerprint;
+    git(d.path(), &["checkout", "-q", "-b", "other"]);
+    assert_eq!(
+        commit("switched", &reviewed).unwrap_err().code,
+        "staleOperation"
+    );
+
+    // A change after the check (here a hook restaging) commits but is reported.
+    let reviewed = repo.status().unwrap().index_fingerprint;
+    let hook = d.path().join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho hooked > hooked\ngit add hooked\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let before = head();
+    let error = commit("hooked", &reviewed).unwrap_err();
+    assert_eq!(error.code, "mutationUnverified", "{}", error.message);
+    assert_ne!(head(), before);
+    assert_eq!(git(d.path(), &["show", "HEAD:hooked"]), "hooked");
 }
 
 #[test]
