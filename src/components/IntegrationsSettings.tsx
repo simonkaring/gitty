@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Icons } from './icons';
 import { errorMessage, isDesktopHost, native } from '../model/native';
 import type { ProviderAccount as Account } from '../model/providerRepositories';
-import { providerAccountEvents } from '../model/commitProfiles';
 import githubIcon from '../assets/providers/github.svg';
 import gitlabIcon from '../assets/providers/gitlab.svg';
 import azureDevopsIcon from '../assets/providers/azure-devops.svg';
@@ -14,9 +13,9 @@ const providers: Record<Provider, string> = {
   github: 'GitHub', gitlab: 'GitLab', azureDevops: 'Azure DevOps', bitbucket: 'Bitbucket Cloud',
 };
 const providerInfo = {
-  github: { host: 'github.com', icon: githubIcon, description: 'Repositories, HTTPS push & pull requests' },
-  gitlab: { host: 'gitlab.com', icon: gitlabIcon, description: 'Repositories & merge requests' },
-  azureDevops: { host: 'dev.azure.com', icon: azureDevopsIcon, description: 'Repositories & pull requests' },
+  github: { host: 'github.com', icon: githubIcon, description: 'Repositories, pull requests & push sign-in' },
+  gitlab: { host: 'gitlab.com', icon: gitlabIcon, description: 'Repositories, merge requests & push sign-in' },
+  azureDevops: { host: 'dev.azure.com', icon: azureDevopsIcon, description: 'Repositories, pull requests & push sign-in' },
   bitbucket: { host: 'bitbucket.org', icon: bitbucketIcon, description: 'Pull requests · API token' },
 };
 
@@ -63,7 +62,6 @@ export function IntegrationsSettings() {
         if (!active) return;
         if (result.account) {
           setAccounts(previous => [...previous, result.account!]);
-          if (result.account.provider === 'github') providerAccountEvents.dispatchEvent(new Event('change'));
           setDevice(null); setBusy(false); setError('');
         } else {
           timer = setTimeout(() => void poll(), result.interval * 1000);
@@ -103,7 +101,6 @@ export function IntegrationsSettings() {
     try {
       const account = await native<Account>('provider_connect_token', { provider, username: username.trim(), token });
       setAccounts(previous => [...previous, account]);
-      if (account.provider === 'github') providerAccountEvents.dispatchEvent(new Event('change'));
       setToken(''); setUsername('');
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
@@ -114,13 +111,12 @@ export function IntegrationsSettings() {
     try {
       await native('provider_disconnect', { id });
       setAccounts(previous => previous.filter(account => account.id !== id));
-      if (accounts.some(account => account.id === id && account.provider === 'github')) providerAccountEvents.dispatchEvent(new Event('change'));
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
   return <section className="integrations-settings" aria-labelledby="integrations-heading">
     <header className="integrations-header"><h3 id="integrations-heading">Integrations</h3>
-      <p>Your repositories, a little closer. Connect a hosting account to browse repositories and manage pull requests.</p>
+      <p>Your repositories, a little closer. Connect a hosting account to browse repositories, manage pull requests, and push when Git can’t sign in on its own.</p>
     </header>
     <section className="integration-accounts" aria-labelledby="connected-accounts-heading">
       <div className="integration-section-heading"><h4 id="connected-accounts-heading">Connected accounts</h4><span>{accounts.length}</span></div>
@@ -170,7 +166,7 @@ export function IntegrationsSettings() {
       </div>
     </section>
     <footer className="integration-security"><Icons.ShieldCheck size={18} aria-hidden="true" /><div><strong>Credentials stay on your device</strong><p>Tokens are stored in your system credential store.</p>
-      <details><summary>How Git authentication works</summary><p>Connected accounts authorize provider features and explicitly selected HTTPS clones. Fetch, pull, push and URL cloning use your Git credential helper or SSH agent. Gitty includes Git Credential Manager as an HTTPS fallback; WSL uses its own credentials.</p></details>
+      <details><summary>How Git authentication works</summary><p>Connected accounts authorize provider features and explicitly selected HTTPS clones. Fetch, pull, push and URL cloning use your Git credential helper or SSH agent; Gitty includes Git Credential Manager as an HTTPS fallback, and WSL uses its own credentials. When that cannot sign in for a native HTTPS push to GitHub, GitLab or Azure DevOps, Gitty tries your connected accounts for that provider before asking you, and the push notice names the account it used. Connected accounts never change the author of your commits.</p></details>
     </div></footer>
     {error && operation === 'disconnect' && <p className="settings-error" role="alert">{error}</p>}
   </section>;

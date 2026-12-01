@@ -318,12 +318,14 @@ async fn repository_run_operation(
 async fn repository_delete_branch(
     state: tauri::State<'_, Shared>,
     registry: tauri::State<'_, Arc<crate::askpass::AskpassRegistry>>,
+    accounts: tauri::State<'_, Accounts>,
     handle: String,
     request: branch_delete::BranchDeleteRequest,
 ) -> Result<branch_delete::BranchDeleteResult> {
     let registry = registry.inner().clone();
+    let accounts = accounts.inner().clone();
     with_service(state, move |s| {
-        s.delete_branch(&handle, request, Some(&registry))
+        s.delete_branch_with_accounts(&handle, request, Some(&registry), Some(&accounts))
     })
     .await
 }
@@ -331,12 +333,14 @@ async fn repository_delete_branch(
 async fn repository_delete_branches(
     state: tauri::State<'_, Shared>,
     registry: tauri::State<'_, Arc<crate::askpass::AskpassRegistry>>,
+    accounts: tauri::State<'_, Accounts>,
     handle: String,
     request: branch_delete::BranchBatchDeleteRequest,
 ) -> Result<branch_delete::BranchBatchDeleteResult> {
     let registry = registry.inner().clone();
+    let accounts = accounts.inner().clone();
     with_service(state, move |s| {
-        s.delete_branches(&handle, request, Some(&registry))
+        s.delete_branches_with_accounts(&handle, request, Some(&registry), Some(&accounts))
     })
     .await
 }

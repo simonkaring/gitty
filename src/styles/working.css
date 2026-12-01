@@ -414,6 +414,10 @@
 .composer-identity-panel label {
   margin: 0;
 }
+.composer-identity-panel small {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
 .composer-amend-note {
   display: block;
   margin-bottom: 2px;

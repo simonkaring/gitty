@@ -25,6 +25,15 @@ impl Provider {
             Self::Bitbucket => "bitbucket.org",
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Gitlab => "GitLab",
+            Self::AzureDevops => "Azure DevOps",
+            Self::Bitbucket => "Bitbucket",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -37,6 +46,8 @@ pub struct ProviderAccount {
     pub oauth: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_commit_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_commit_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -104,14 +115,14 @@ impl AccountStore {
             .into_iter()
             .filter(|account| account.provider == Provider::Github)
         {
-            let email = match account.github_commit_email {
-                Some(email) => email,
-                None => {
+            let (name, email) = match (account.github_commit_name, account.github_commit_email) {
+                (Some(name), Some(email)) => (name, email),
+                _ => {
                     let Ok((_, token)) = self.credential(&account.id) else {
                         continue;
                     };
-                    let Ok(email) =
-                        crate::provider_oauth::github_commit_email(&token, &account.username)
+                    let Ok((name, email)) =
+                        crate::provider_oauth::github_commit_identity(&token, &account.username)
                     else {
                         continue;
                     };
@@ -122,14 +133,15 @@ impl AccountStore {
                     else {
                         continue;
                     };
+                    current.github_commit_name = Some(name.clone());
                     current.github_commit_email = Some(email.clone());
                     self.save(&accounts)?;
-                    email
+                    (name, email)
                 }
             };
             profiles.push(GithubCommitProfile {
                 id: format!("github-{}", account.id),
-                name: account.username,
+                name,
                 email,
             });
         }
@@ -199,6 +211,7 @@ impl AccountStore {
             username,
             oauth,
             github_commit_email: None,
+            github_commit_name: None,
         };
         Self::key(&account.id)?.set_password(&token).map_err(|_| {
             Error::new(
@@ -290,6 +303,7 @@ mod tests {
                 username: "alice".into(),
                 oauth: false,
                 github_commit_email: None,
+                github_commit_name: None,
             }])
             .unwrap();
         let data = std::fs::read_to_string(&store.path).unwrap();

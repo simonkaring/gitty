@@ -49,11 +49,11 @@ Tauri usages named below. CLI coverage is intentionally not implied by registrat
 | `repository_conflict_file` | Read conflict stages | stdio method and one-shot `request` |
 | `repository_resolve_conflict` | Fingerprinted conflict write | stdio method and one-shot `request` |
 | `repository_run_operation` | Guarded Git operation/sequencer, including local branch rename | stdio method and one-shot `request`; editor-dependent behavior is noninteractive |
-| `repository_delete_branch` / `repository_delete_branches` | Reviewed branch deletion | stdio methods and one-shot `request`; no account UI prompts |
+| `repository_delete_branch` / `repository_delete_branches` | Reviewed branch deletion | stdio methods and one-shot `request`; no account UI prompts and no connected-account push fallback (desktop only) |
 | `repository_worktrees` | Read worktree list | `repository_worktrees`; one-shot `request` |
 | `repository_worktree_review` / `repository_worktree_execute` | Token-reviewed worktree writes | stdio methods; portable `review`/`execute` reopens the repository and reacquires/revalidates the token |
 | `repository_remotes` / `repository_sync_info` | Read remote/sync state | stdio methods and one-shot `request` |
-| `repository_remote_action` | Fetch/push/pull; may prompt | stdio method and one-shot `request`; prompts disabled and SSH batch mode retained |
+| `repository_remote_action` | Fetch/push/pull; may prompt | stdio method and one-shot `request`; prompts disabled and SSH batch mode retained; no connected-account push fallback (desktop only) |
 | `repository_stashes` / `repository_stash_action` | Read and mutate stashes | stdio methods and one-shot `request` |
 | `repository_write_commit_graph` / `repository_commit_graph_status` | Local acceleration write/read | stdio methods and one-shot `request` |
 | `repository_clone` / `repository_cancel_clone` | Network filesystem write, progress/cancel | stdio methods; native/WSL destination, progress events, and inline cancellation |
@@ -76,6 +76,7 @@ It never forces replacement of a destination branch.
 | `open_external_url` | OS URL handler | Desktop-only |
 | `askpass::repository_provide_password`, `editor::editor_reply` | Scoped interactive prompt replies | `repository_prompt_reply` only with `--allow-prompts`; default is noninteractive |
 | `list_provider_accounts`, `provider_connect_token`, `provider_disconnect` | Keychain/account mutation | Available in stdio only with explicit `--accounts-file`; token is JSON input, never an argv option |
+| `provider_github_commit_profiles` | GitHub no-reply identities from connected accounts for the opt-in commit-profile editor fill (may call the GitHub API once per account and cache the result) | Desktop-only; not exposed over stdio |
 | `provider_oauth_start`, `provider_oauth_poll`, `provider_oauth_cancel` | Device authorization/account flow | Available in stdio only with `--accounts-file`; returns a verification URL/code without opening a browser; polling is bounded and cancellable |
 | `provider_pull_requests`, `provider_create_pull_request`, `provider_repositories`, `provider_organizations` | Authenticated network/provider operations | Exposed only with explicit `--accounts-file`; no such account access in test bridge |
 | `ssh_test`, `ssh_directories` | Host SSH discovery | Stdio uses the shared validated shell-free SSH API; local locks do not coordinate remote hosts |

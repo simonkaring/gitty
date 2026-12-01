@@ -151,7 +151,9 @@ fn username(provider: Provider, token: &str) -> Result<String> {
     Ok(text(&user, field)?.into())
 }
 
-pub(crate) fn github_commit_email(token: &str, username: &str) -> Result<String> {
+/// The account's no-reply address and the name to commit with: its GitHub display
+/// name when Git accepts it as an identity, otherwise the login.
+pub(crate) fn github_commit_identity(token: &str, username: &str) -> Result<(String, String)> {
     let (user, field) = user(Provider::Github, token)?;
     let login = text(&user, field)?;
     if !login.eq_ignore_ascii_case(username)
@@ -168,7 +170,21 @@ pub(crate) fn github_commit_email(token: &str, username: &str) -> Result<String>
         .as_u64()
         .filter(|id| *id > 0)
         .ok_or_else(|| Error::new("invalidAccount", "GitHub did not return an account ID."))?;
-    Ok(format!("{id}+{login}@users.noreply.github.com"))
+    Ok((
+        commit_name(user["name"].as_str(), login),
+        format!("{id}+{login}@users.noreply.github.com"),
+    ))
+}
+
+fn commit_name(name: Option<&str>, login: &str) -> String {
+    name.map(str::trim)
+        .filter(|name| {
+            !name.is_empty()
+                && name.chars().count() <= 120
+                && !name.chars().any(|c| c.is_control() || c == '<' || c == '>')
+        })
+        .unwrap_or(login)
+        .into()
 }
 
 fn user(provider: Provider, token: &str) -> Result<(Value, &'static str)> {
@@ -381,6 +397,14 @@ pub fn access_token(provider: Provider, stored: &str) -> Result<(String, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn github_commit_names_fall_back_to_the_login() {
+        assert_eq!(commit_name(Some(" Ada Lovelace "), "ada"), "Ada Lovelace");
+        for name in [None, Some(""), Some("Ada <x>"), Some("Ada\nEvil")] {
+            assert_eq!(commit_name(name, "ada"), "ada");
+        }
+    }
+
     #[test]
     fn sign_in_validates_urls_and_never_exposes_secrets() {
         assert!(verification_uri(Provider::Github, "https://github.com/login/device").is_ok());

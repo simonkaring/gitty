@@ -354,30 +354,43 @@ impl CloneCredential {
     }
 }
 
-/// Connected GitHub accounts to try for a push, the one whose no-reply address
-/// is the effective `user.email` first. Accounts whose token cannot be read are skipped.
-pub(crate) fn github_push_credentials(
-    accounts: &AccountStore,
-    source: &str,
-    effective_email: impl FnOnce() -> Result<Option<String>>,
-) -> Result<Vec<CloneCredential>> {
-    let valid_url = clone_url(source, Provider::Github).is_ok_and(|url| {
-        url.as_str() == source
-            && url.path().bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
-            })
-    });
-    if !valid_url {
-        return Ok(Vec::new());
+/// The provider and URL a connected account's token may be scoped to for a push
+/// to `endpoint`: a canonical cloud HTTPS URL. Azure DevOps' `org@` user name is
+/// dropped; Git applies a user-less `http.<url>.*` key to any user name.
+pub(crate) fn push_account_url(endpoint: &str) -> Option<(Provider, String)> {
+    let mut url = url::Url::parse(endpoint).ok()?;
+    if url.as_str() != endpoint {
+        return None;
     }
-    let mut github: Vec<_> = accounts
+    let provider = [Provider::Github, Provider::Gitlab, Provider::AzureDevops]
+        .into_iter()
+        .find(|provider| url.host_str() == Some(provider.host()))?;
+    if provider == Provider::AzureDevops && url.password().is_none() {
+        url.set_username("").ok()?;
+    }
+    let source = url.to_string();
+    let safe_path = url.path().bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'%')
+    });
+    (safe_path && clone_url(&source, provider).is_ok()).then_some((provider, source))
+}
+
+/// Connected accounts of `provider` to try for a push, a GitHub account whose
+/// no-reply address is the effective `user.email` first.
+pub(crate) fn push_accounts(
+    accounts: &AccountStore,
+    provider: Provider,
+    effective_email: impl FnOnce() -> Result<Option<String>>,
+) -> Result<Vec<ProviderAccount>> {
+    let mut matching: Vec<_> = accounts
         .list()?
         .into_iter()
-        .filter(|account| account.provider == Provider::Github)
+        .filter(|account| account.provider == provider)
         .collect();
-    if github.len() > 1 {
-        let email = effective_email()?;
-        github.sort_by_key(|account| {
+    if matching.len() > 1 {
+        // The email only orders the accounts; without it they are all still tried.
+        let email = effective_email().ok().flatten();
+        matching.sort_by_key(|account| {
             !account
                 .github_commit_email
                 .as_deref()
@@ -385,13 +398,17 @@ pub(crate) fn github_push_credentials(
                 .is_some_and(|(profile, effective)| profile.eq_ignore_ascii_case(effective))
         });
     }
-    Ok(github
-        .iter()
-        .filter_map(|account| {
-            let (account, token) = accounts.credential(&account.id).ok()?;
-            CloneCredential::new(source, &account, token).ok()
-        })
-        .collect())
+    Ok(matching)
+}
+
+/// The account's token scoped to `source`, or `None` when it cannot be read.
+pub(crate) fn push_credential(
+    accounts: &AccountStore,
+    id: &str,
+    source: &str,
+) -> Option<CloneCredential> {
+    let (account, token) = accounts.credential(id).ok()?;
+    CloneCredential::new(source, &account, token).ok()
 }
 
 pub fn clone_credential(
@@ -506,41 +523,57 @@ mod tests {
     }
 
     #[test]
-    fn github_push_candidates_skip_unreadable_tokens_and_foreign_urls() {
+    fn push_accounts_match_provider_urls_and_prefer_the_effective_email() {
+        let azure = "https://dev.azure.com/org/Project%20X/_git/repo";
+        assert_eq!(
+            push_account_url("https://org@dev.azure.com/org/Project%20X/_git/repo"),
+            Some((Provider::AzureDevops, azure.into()))
+        );
+        assert_eq!(
+            push_account_url("https://gitlab.com/group/sub/repo.git").map(|(p, _)| p),
+            Some(Provider::Gitlab)
+        );
+        for foreign in [
+            "https://github.com.evil.test/team/project.git",
+            "https://user:secret@github.com/team/project.git",
+            "https://GitHub.com/team/project.git",
+            "git@github.com:team/project.git",
+            "https://github.com/team/project.git?x=1",
+        ] {
+            assert_eq!(push_account_url(foreign), None, "{foreign}");
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("accounts.json");
-        let email = "123+alice@users.noreply.github.com";
+        let email = "123+bob@users.noreply.github.com";
         std::fs::write(&path, json!([
-            {"id":uuid::Uuid::new_v4().to_string(),"provider":"github","username":"alice","githubCommitEmail":email},
-            {"id":uuid::Uuid::new_v4().to_string(),"provider":"github","username":"bob","githubCommitEmail":"456+bob@users.noreply.github.com"}
+            {"id":uuid::Uuid::new_v4().to_string(),"provider":"github","username":"alice","githubCommitEmail":"456+alice@users.noreply.github.com","githubCommitName":"Alice"},
+            {"id":uuid::Uuid::new_v4().to_string(),"provider":"azureDevops","username":"carol"},
+            {"id":uuid::Uuid::new_v4().to_string(),"provider":"github","username":"bob","githubCommitEmail":email,"githubCommitName":"Bob"}
         ]).to_string()).unwrap();
         let store = AccountStore::new(path.clone());
-        let github = "https://github.com/team/project.git";
-        assert_eq!(store.github_commit_profiles().unwrap()[0].email, email);
-        // These accounts have no stored token, so neither can be tried.
-        assert!(
-            github_push_credentials(&store, github, || Ok(Some(email.into())))
+        assert_eq!(store.github_commit_profiles().unwrap()[1].name, "Bob");
+        let names = |email: Result<Option<String>>| {
+            push_accounts(&store, Provider::Github, || email)
                 .unwrap()
-                .is_empty()
+                .into_iter()
+                .map(|account| account.username)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Ok(Some(email.to_uppercase()))), ["bob", "alice"]);
+        assert_eq!(names(Ok(None)), ["alice", "bob"]);
+        assert_eq!(
+            names(Err(Error::new("git", "unreadable"))),
+            ["alice", "bob"],
+            "an unreadable email only loses the ordering"
         );
-        assert!(github_push_credentials(
-            &store,
-            "https://github.com.evil.test/team/project.git",
-            || panic!("must not read Git identity")
-        )
-        .unwrap()
-        .is_empty());
-        std::fs::write(
-            &path,
-            json!([{"id":uuid::Uuid::new_v4().to_string(),"provider":"github","username":"alice"}])
-                .to_string(),
-        )
+        let sole = push_accounts(&store, Provider::AzureDevops, || {
+            panic!("a sole account needs no email")
+        })
         .unwrap();
-        assert!(github_push_credentials(&store, github, || panic!(
-            "a sole account needs no email"
-        ))
-        .unwrap()
-        .is_empty());
+        assert_eq!(sole.len(), 1);
+        // No stored token: the account is skipped, not an error.
+        assert!(push_credential(&store, &sole[0].id, azure).is_none());
     }
 
     #[test]
@@ -577,6 +610,7 @@ mod tests {
                 username: "user".into(),
                 oauth,
                 github_commit_email: None,
+                github_commit_name: None,
             };
             let credential = CloneCredential::new(source, &account, "test-secret".into()).unwrap();
             let mut command = Command::new("git");

@@ -108,6 +108,15 @@ describe('local preferences', () => {
     const ssh = { ...session, location: { kind: 'ssh', host: 'home', user: 'me', path: '/repo' } } as RepositorySession;
     expect(commitProfileRepositoryKey(ssh)).not.toBe(nativeKey);
   });
+  it('keeps GitHub no-reply profiles off by default and drops selections of the removed automatic ones', () => {
+    const profile = { id: 'profile-kept', name: 'Kept', email: 'kept@example.org' };
+    const store = storage({
+      [SETTINGS_KEY]: JSON.stringify({ ...DEFAULT_SETTINGS, githubNoReplyProfiles: undefined, commitProfiles: [profile], repositoryCommitProfiles: { a: profile.id, b: 'github-12345678-1234-1234-1234-123456789abc' } }),
+    });
+    expect(readSettings(store)).toMatchObject({ settings: { githubNoReplyProfiles: false, repositoryCommitProfiles: { a: profile.id } }, error: null });
+    expect(readSettings(store).settings.repositoryCommitProfiles).not.toHaveProperty('b');
+    expect(() => validateSettings({ ...DEFAULT_SETTINGS, githubNoReplyProfiles: 'yes' })).toThrow();
+  });
   it('migrates graph avatar nodes to off and persists the toggle independently of avatar mode', () => {
     const older = { ...DEFAULT_SETTINGS, themeId: 'dracula', authorAvatarMode: 'initials' } as any;
     delete older.graphAuthorAvatars;

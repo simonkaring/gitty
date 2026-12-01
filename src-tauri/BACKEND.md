@@ -1006,19 +1006,38 @@ exactly-full final page is reported truncated); Bitbucket when the envelope has 
   the TUI may query that exact ref at the reviewed push URL without changing
   local refs. That lookup describes the server's current state, not whether
   a previous push landed. These reviews are not new IPC or stdio methods.
-- Desktop native branch pushes and publishes to a single credential-free
-  GitHub.com HTTPS push URL try each connected GitHub account with
-  `push --dry-run --no-verify`, the account whose cached no-reply address
-  matches the effective `user.email` first. The first account that reaches ref
-  negotiation (GitHub requires write access for it) performs the real push.
-  When none does, or account metadata cannot be read, Git authenticates normally.
+- Connected accounts are a sign-in fallback for desktop native pushes
+  (`repository_remote_action` push, publish, `pushTag`, `deleteRemoteTag`, and
+  origin deletion in `repository_delete_branch(es)`) to a single canonical
+  HTTPS push URL on GitHub.com, GitLab.com or `dev.azure.com` (an Azure
+  `org@` user name is dropped for the header scope). When a connected account
+  of that provider exists, the push first runs with normal Git authentication
+  and no prompts. Only when it fails with an authentication error and no
+  porcelain ref status (so nothing reached the remote and no pre-push hook ran)
+  is each account tried with `push --dry-run --no-verify`, a GitHub account
+  whose cached no-reply address matches the effective `user.email` first;
+  tokens are read one account at a time. The first account that reaches ref
+  negotiation (the provider requires write access for it) performs the real
+  push, and the action output ends with
+  `Signed in with connected account <name> (<Provider>).`. When none does, or
+  account metadata cannot be read, the push runs again with normal
+  interactive authentication, and its output or error ends with one
+  `Connected account <name> (<Provider>) couldn't push here: <reason>.` line
+  per tried account. The reason is classified from the dry run's stderr
+  (organization app restrictions, SSO authorization, expired sign-in, no write
+  access, unreachable); the raw stderr is never shown. Origin branch deletion
+  uses the same fallback but does not report these notes. Fetch and pull never use accounts; WSL, SSH and
+  TUI/stdio pushes never do either.
   `provider_github_commit_profiles` resolves and caches GitHub no-reply addresses
-  using the authenticated account's numeric ID and login.
+  using the authenticated account's numeric ID and login, and the display name
+  when Git accepts it as an identity (otherwise the login). The desktop calls it
+  only from the commit-profile editor, when the off-by-default
+  `githubNoReplyProfiles` preference is on, to fill in an ordinary saved profile.
   The token is supplied as a URL-scoped header in Git's process config,
   with TLS verification enabled, redirects and credential fallback disabled.
   Local hooks still run and inherit Git's process environment; use connected
-  credentials in repositories whose local hooks you trust. GitHub authorizes
-  the push independently of the commit author and committer.
+  credentials in repositories whose local hooks you trust. The provider
+  authorizes the push independently of the commit author and committer.
 - Background fetch remains noninteractive (`credential.interactive=false` plus
   `GCM_INTERACTIVE=false`) and can use existing credentials and SSH agents.
   Explicit clone/fetch/pull/push (and origin branch deletion) allow helper
