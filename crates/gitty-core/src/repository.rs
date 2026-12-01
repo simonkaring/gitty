@@ -51,6 +51,16 @@ const DISPLAY_UNTRACKED_LIMIT: usize = 4096;
 const DISPLAY_UNTRACKED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const INCOMPLETE_STATUS_PREFIX: &str = "incomplete:";
 
+/// `staged` is `(path, index mode, index object)` for each path whose index entry
+/// differs from HEAD, sorted; a path removed from the index has mode `000000`.
+pub(crate) fn index_fingerprint(
+    head: &Option<String>,
+    head_ref: &Option<String>,
+    staged: &[(String, String, String)],
+) -> String {
+    fingerprint((head, head_ref, staged))
+}
+
 pub(crate) fn require_complete_status(fingerprint: &str) -> Result<()> {
     if fingerprint.starts_with(INCOMPLETE_STATUS_PREFIX) {
         return Err(Error::new(
@@ -624,15 +634,18 @@ impl Service {
     }
     #[cfg(test)]
     pub fn create_commit(&self, handle: &str, message: &str) -> Result<CreatedCommit> {
-        self.create_commit_with_identity(handle, message, None)
+        self.create_commit_with_identity(handle, message, None, None)
     }
     pub fn create_commit_with_identity(
         &self,
         handle: &str,
         message: &str,
         identity: Option<&CommitIdentity>,
+        expected_index: Option<&str>,
     ) -> Result<CreatedCommit> {
-        self.mutate(handle, |repo| repo.create_commit(message, identity))
+        self.mutate(handle, |repo| {
+            repo.create_commit(message, identity, expected_index)
+        })
     }
     #[cfg(test)]
     pub fn amend_commit(
@@ -1283,6 +1296,7 @@ impl Repository {
         let raw = process::text(bytes)?;
         let mut fields = raw.split('\0').filter(|s| !s.is_empty());
         let mut entries = vec![];
+        let mut staged = vec![];
         let mut head = None;
         let mut head_ref = None;
         while let Some(record) = fields.next() {
@@ -1326,6 +1340,16 @@ impl Repository {
                     } else {
                         None
                     };
+                    // X != '.': the index entry differs from HEAD. Record what the
+                    // index holds there (mode, object), so HEAD plus these is the index.
+                    let x = f[1].as_bytes().first().copied();
+                    if kind != b'u' && x != Some(b'.') {
+                        staged.push((f[n - 1].to_owned(), f[4].to_owned(), f[7].to_owned()));
+                        if x == Some(b'R') {
+                            let source = old.clone().unwrap_or_default();
+                            staged.push((source, "000000".into(), "0".repeat(f[7].len())));
+                        }
+                    }
                     (f[n - 1], f[1], old)
                 }
                 _ => return Err(Error::new("gitParse", "Unknown porcelain status record")),
@@ -1342,7 +1366,9 @@ impl Repository {
                 untracked: kind == b'?',
             });
         }
+        staged.sort();
         Ok(RepositoryStatus {
+            index_fingerprint: index_fingerprint(&head, &head_ref, &staged),
             entries,
             head,
             head_ref,

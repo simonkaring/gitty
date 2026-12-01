@@ -44,7 +44,7 @@ Tauri usages named below. CLI coverage is intentionally not implied by registrat
 | `repository_stage` / `repository_unstage` | Explicit-path index writes | stdio methods and one-shot `stage` / `unstage` / `request` |
 | `repository_stage_hunk` / `repository_unstage_hunk` | Fingerprinted partial-index writes | stdio methods and one-shot `request` |
 | `repository_discard` | Fingerprinted destructive worktree write | stdio method and one-shot `request` |
-| `repository_create_commit` | Commit entire current index, hooks/signing retained | stdio method and one-shot `commit` / `request` |
+| `repository_create_commit` | Commit entire current index, hooks/signing retained; optional `expectedIndexFingerprint` pins the reviewed HEAD/ref/staged changes | stdio method and one-shot `commit` / `request`; one-shot `commit` sends no expectation |
 | `repository_amend_commit` | Guarded history rewrite | stdio method and one-shot `request` |
 | `repository_conflict_file` | Read conflict stages | stdio method and one-shot `request` |
 | `repository_resolve_conflict` | Fingerprinted conflict write | stdio method and one-shot `request` |
@@ -99,6 +99,8 @@ The CLI defaults to noninteractive behavior and preserves action-specific
 review/fingerprint rules. Prompt listeners and system-account access are explicit
 opt-ins. Provider secrets are excluded from event/activity logs, and the browser
 test bridge continues to refuse credentials and network actions. A local advisory lock does not coordinate independent actors on an SSH
-host. The browser test bridge is separate and currently does not transport native
-events or clone progress; it refuses credentials, arbitrary remotes, OS shell
-actions, and paths outside its disposable fixture.
+host. The browser test bridge is separate. It forwards `repository_changed` and
+clone progress to the fixture that owns them, and `git_command` only while a
+single fixture is registered, because activity carries no handle
+(`scripts/e2e/viteBridge.mjs` `publishEvent`). It refuses credentials,
+arbitrary remotes, OS shell actions, and paths outside its disposable fixture.

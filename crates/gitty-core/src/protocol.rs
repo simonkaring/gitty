@@ -138,6 +138,7 @@ params!(CreateCommit {
     handle: String,
     message: String,
     identity: Option<CommitIdentity>,
+    expected_index_fingerprint: Option<String>,
 });
 params!(Clone {
     operation_id: String,

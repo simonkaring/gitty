@@ -622,9 +622,15 @@ async fn repository_create_commit(
     handle: String,
     message: String,
     identity: Option<CommitIdentity>,
+    expected_index_fingerprint: Option<String>,
 ) -> Result<CreatedCommit> {
     with_service(state, move |s| {
-        s.create_commit_with_identity(&handle, &message, identity.as_ref())
+        s.create_commit_with_identity(
+            &handle,
+            &message,
+            identity.as_ref(),
+            expected_index_fingerprint.as_deref(),
+        )
     })
     .await
 }

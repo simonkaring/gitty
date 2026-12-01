@@ -169,7 +169,12 @@ fn ssh_staging_and_committing_move_the_remote_index_and_head() {
     };
     let created = f
         .service
-        .create_commit_with_identity(&f.handle, "feat: add a staged change", Some(&identity))
+        .create_commit_with_identity(
+            &f.handle,
+            "feat: add a staged change",
+            Some(&identity),
+            None,
+        )
         .unwrap();
     assert_eq!(f.git(&["rev-parse", "HEAD"]), created.oid);
     assert_eq!(

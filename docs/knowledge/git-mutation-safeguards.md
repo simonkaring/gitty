@@ -81,8 +81,11 @@ than the ref/index/worktree mutation lock. Git's commit-graph lock protects exte
 writers. Its pane progress flag permits ordinary writes and tab closure; closing
 the session/window cancels the local process tree.[^contract]
 
-Freshness checks depend on the action: amend checks HEAD/ref/status, discard
-checks reviewed status, hunk/line staging checks the displayed diff, and graph
+Freshness checks depend on the action: amend checks HEAD/ref/status, a desktop
+commit checks the status `indexFingerprint` (HEAD, ref and staged modes/objects)
+and then compares the commit it made with that review, reporting a difference as
+`mutationUnverified`, discard checks reviewed status, hunk/line staging checks the
+displayed diff, and graph
 actions/conflict resolution check their own expectations. Do not turn UI
 eligibility into write authority or assume every write has the same preflight.
 See the [write contract](../../src-tauri/BACKEND.md#write-semantics) and
@@ -243,6 +246,7 @@ integration; this preflight does not serialize external Git.[^operations][^remot
 
 When changing this area, inspect `Service::mutate`, the action's Rust preflight,
 and `writeAndRefresh`. Existing regression entry points include
+`reviewed_commit_pins_head_branch_and_staged_content`,
 `stage_and_commit_only_selected_hunk_preserves_worktree_and_other_staged_edits`
 and the workflow test “always refreshes after a failed write, without retrying
 an ambiguous commit.” These are source pointers, not a report of a test run.

@@ -24,7 +24,7 @@ export async function attemptAndRefresh<T, O extends MutationOutcome = MutationO
 export async function writeAndRefresh(handle: string, mutation: RepositoryMutation, reload: (outcome: MutationOutcome) => Promise<void>, current: () => boolean, invoke = native): Promise<MutationOutcome> {
   return attemptAndRefresh<string | undefined>(async () => {
     if (mutation.kind === 'commit') {
-       const result = await invoke<CreateCommitResult>('repository_create_commit', { handle, message: mutation.message, ...(mutation.identity ? { identity: mutation.identity } : {}) });
+       const result = await invoke<CreateCommitResult>('repository_create_commit', { handle, message: mutation.message, ...(mutation.identity ? { identity: mutation.identity } : {}), ...(mutation.expectedIndexFingerprint ? { expectedIndexFingerprint: mutation.expectedIndexFingerprint } : {}) });
       return result.oid;
     } else if (mutation.kind === 'amend') {
       if (!mutation.expectedHead || !mutation.expectedStatusFingerprint) throw new Error('Refresh and review the last commit before amending.');

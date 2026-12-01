@@ -218,6 +218,8 @@ pub struct RepositoryStatus {
     pub head: Option<String>,
     pub head_ref: Option<String>,
     pub fingerprint: String,
+    /// HEAD, its ref and every staged change; `repository_create_commit` can pin it.
+    pub index_fingerprint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
