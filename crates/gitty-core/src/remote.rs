@@ -4,6 +4,8 @@ use crate::{
     dto::{Error, RepositoryLocation, Result},
     mutate::report,
     process::{self, args, Output},
+    provider_accounts::AccountStore,
+    provider_repositories::{push_account_url, push_accounts, push_credential, CloneCredential},
     remote_dto::{ActionOutput, PullMode, RemoteAction, SyncInfo},
     repository::{resolve, Repository, Service},
 };
@@ -37,15 +39,27 @@ impl Service {
         action: RemoteAction,
         askpass: Option<&crate::askpass::AskpassRegistry>,
     ) -> Result<ActionOutput> {
+        self.remote_action_with_accounts(handle, action, askpass, None)
+    }
+
+    pub fn remote_action_with_accounts(
+        &self,
+        handle: &str,
+        action: RemoteAction,
+        askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
+    ) -> Result<ActionOutput> {
         if matches!(action, RemoteAction::BackgroundFetch) {
             // Only moves refs/remotes/* and adds missing tags; Git's own ref locks suffice, and a slow
             // network must not block local writes such as switching branches.
             let repo = self.repo(handle)?;
             return crate::process::without_read_deadline(|| {
-                repo.remote_action(action, askpass, false)
+                repo.remote_action(action, askpass, false, None)
             });
         }
-        self.mutate(handle, |repo| repo.remote_action(action, askpass, false))
+        self.mutate(handle, |repo| {
+            repo.remote_action(action, askpass, false, accounts)
+        })
     }
 }
 
@@ -155,7 +169,7 @@ impl Service {
                     set_upstream: review.kind == TerminalSync::Publish,
                 },
             };
-            repo.remote_action(action, askpass, true)
+            repo.remote_action(action, askpass, true, None)
         })
     }
 }
@@ -532,6 +546,7 @@ impl Repository {
         action: RemoteAction,
         askpass: Option<&crate::askpass::AskpassRegistry>,
         reviewed: bool,
+        accounts: Option<&AccountStore>,
     ) -> Result<ActionOutput> {
         let wsl = matches!(self.location(), RepositoryLocation::Wsl { .. });
         // Network authentication happens on the remote host: Gitty must not try to
@@ -595,15 +610,6 @@ impl Repository {
             None
         };
 
-        let account_url = if pushes {
-            self.check_text(&["remote", "get-url", "--push", "--", &remote])?
-        } else {
-            self.check_text(&["remote", "get-url", "--", &remote])?
-        };
-        // Provider API accounts do not override the user's Git authentication.
-        let mut helper_args = Vec::new();
-        crate::credentials::configure(&mut helper_args, self.location(), account_url.trim_end())?;
-
         let prompt_context = || {
             crate::askpass::AskpassContext::new(
                 &self.session.name,
@@ -628,23 +634,30 @@ impl Repository {
             (true, false, Some(registry)) => Some(registry.start_operation_with(prompt_context())),
             _ => None,
         };
-        let network = || match (&wsl_bridge, askpass) {
-            (Some((path, guard)), Some(registry)) => {
-                network_args_wsl(path, registry, guard.token())
-            }
-            _ => {
-                let (mut args, env) = network_args(interactive, native_bridge.as_ref());
-                args.extend(helper_args.clone());
-                if wsl && interactive {
-                    allow_credential_helper_ui(&mut args);
+        let network = || -> Result<_> {
+            Ok(match (&wsl_bridge, askpass) {
+                (Some((path, guard)), Some(registry)) => {
+                    network_args_wsl(path, registry, guard.token())
                 }
-                (args, env)
-            }
+                _ => {
+                    let (mut args, env) = network_args(interactive, native_bridge.as_ref());
+                    let url = if pushes {
+                        self.check_text(&["remote", "get-url", "--push", "--", &remote])?
+                    } else {
+                        self.check_text(&["remote", "get-url", "--", &remote])?
+                    };
+                    crate::credentials::configure(&mut args, self.location(), url.trim_end())?;
+                    if wsl && interactive {
+                        allow_credential_helper_ui(&mut args);
+                    }
+                    (args, env)
+                }
+            })
         };
 
         match &action {
             RemoteAction::Fetch { .. } | RemoteAction::BackgroundFetch => {
-                let (mut a, env) = network();
+                let (mut a, env) = network()?;
                 a.extend(args(&SAFE_FETCH));
                 a.extend(args(&["--", &remote]));
                 // Ignore configured fetch refspecs (including mirror mappings
@@ -690,22 +703,22 @@ impl Repository {
                 }
                 let destination = branch.or(tracking_branch).unwrap_or(source);
                 self.remote_branch_name(destination)?;
-                self.push_destination(&remote)?;
-                let (mut a, env) = network();
-                a.extend(args(&SAFE_PUSH));
+                let endpoint = self.push_destination(&remote)?;
+                let destination_ref = format!("refs/heads/{destination}");
+                let mut push = args(&SAFE_PUSH);
                 if *set_upstream {
-                    a.push("--set-upstream".into());
+                    push.push("--set-upstream".into());
                 }
-                a.extend(args(&[
+                push.extend(args(&[
                     "--",
                     &remote,
-                    &format!("refs/heads/{source}:refs/heads/{destination}"),
+                    &format!("refs/heads/{source}:{destination_ref}"),
                 ]));
-                let output = self.write(&a, &env, &[], 0)?;
+                let (output, notes) =
+                    self.push_with_accounts(accounts, &endpoint, &push, &network)?;
                 if reviewed && !output.success {
                     let stdout = String::from_utf8_lossy(&output.stdout);
-                    let destination = format!("refs/heads/{destination}");
-                    if crate::branch_delete::porcelain_status(&stdout, &destination)
+                    if crate::branch_delete::porcelain_status(&stdout, &destination_ref)
                         .is_some_and(|(flag, _)| flag == "!")
                     {
                         return Err(Error::new(
@@ -718,7 +731,7 @@ impl Repository {
                         "Push result could not be verified.",
                     ));
                 }
-                network_result(output, wsl && interactive)
+                account_notes(network_result(output, wsl && interactive), notes)
             }
             RemoteAction::PushTag {
                 tag, expected_oid, ..
@@ -727,20 +740,20 @@ impl Repository {
                 tag, expected_oid, ..
             } => {
                 let (reference, value) = self.tag_target(tag, expected_oid)?;
-                self.push_destination(&remote)?;
-                let (mut a, env) = network();
-                a.extend(args(&SAFE_PUSH));
+                let endpoint = self.push_destination(&remote)?;
+                let mut push = args(&SAFE_PUSH);
                 let refspec = if matches!(action, RemoteAction::DeleteRemoteTag { .. }) {
                     // Absent or different on the remote: refused, nothing is deleted.
-                    a.push(format!("--force-with-lease={reference}:{value}"));
+                    push.push(format!("--force-with-lease={reference}:{value}"));
                     format!(":{reference}")
                 } else {
                     // --no-force refuses replacing a different tag of the same name.
                     format!("{reference}:{reference}")
                 };
-                a.extend(args(&["--", &remote, &refspec]));
-                let output = self.write(&a, &env, &[], 0)?;
-                network_result(output, wsl && interactive)
+                push.extend(args(&["--", &remote, &refspec]));
+                let (output, notes) =
+                    self.push_with_accounts(accounts, &endpoint, &push, &network)?;
+                account_notes(network_result(output, wsl && interactive), notes)
             }
             RemoteAction::Pull {
                 target: Some(target),
@@ -762,7 +775,7 @@ impl Repository {
                     )
                 })?;
                 self.remote_branch_name(branch)?;
-                let (mut fetch, env) = network();
+                let (mut fetch, env) = network()?;
                 fetch.extend(args(&SAFE_FETCH));
                 fetch.extend(args(&[
                     "--",
@@ -803,7 +816,7 @@ impl Repository {
                 let expected_head = self.head_commit()?;
                 // Fetch precisely one branch, then integrate its pinned object ID.
                 // No merge/rebase ever runs after an uncertain or failed fetch.
-                let (mut fetch, env) = network();
+                let (mut fetch, env) = network()?;
                 let private_ref = format!("refs/gitty/pull/{}", uuid::Uuid::new_v4());
                 fetch.extend(args(&SAFE_FETCH));
                 fetch.extend(args(&[
@@ -942,6 +955,189 @@ impl Repository {
                     (result, None) => result,
                 }
             }
+        }
+    }
+}
+
+type NetworkArgs = (Vec<String>, Vec<(String, String)>);
+
+impl Repository {
+    /// Runs `push` (arguments from `push` on) with normal Git authentication
+    /// (`normal`); a connected account only stands in when that cannot sign in.
+    /// When accounts exist for the push URL's provider, the normal push first runs
+    /// without prompts. Only if it failed to authenticate before any ref reached
+    /// the remote is each account tried with a hook-free dry run; the first one
+    /// the provider lets through to ref negotiation (which needs write access)
+    /// pushes. Otherwise the normal push runs again, with prompts. Returns the
+    /// output and notes for the user: the account used, or why each tried
+    /// account could not push.
+    pub(crate) fn push_with_accounts(
+        &self,
+        accounts: Option<&AccountStore>,
+        endpoint: &str,
+        push: &[String],
+        normal: impl Fn() -> Result<NetworkArgs>,
+    ) -> Result<(Output, Vec<String>)> {
+        let run = |(mut a, env): NetworkArgs, push: &[String]| {
+            a.extend_from_slice(push);
+            self.write(&a, &env, &[], 0)
+        };
+        let native = matches!(self.location(), RepositoryLocation::Native { .. });
+        let candidates = accounts
+            .filter(|_| native)
+            .zip(push_account_url(endpoint))
+            .and_then(|(store, (provider, source))| {
+                let list = push_accounts(store, provider, || self.sync_config("user.email"))
+                    .unwrap_or_default();
+                (!list.is_empty()).then_some((store, provider, source, list))
+            });
+        let Some((store, provider, source, list)) = candidates else {
+            return Ok((run(normal()?, push)?, Vec::new()));
+        };
+        let (mut quiet, env) = network_args(false, None);
+        crate::credentials::configure(&mut quiet, self.location(), endpoint)?;
+        let output = run((quiet, env), push)?;
+        if !needs_sign_in(&output) {
+            return Ok((output, Vec::new()));
+        }
+        // `push` starts with the `push` subcommand.
+        let mut dry_run = args(&["push", "--dry-run", "--no-verify"]);
+        dry_run.extend(
+            push[1..]
+                .iter()
+                .filter(|arg| *arg != "--set-upstream")
+                .cloned(),
+        );
+        let mut failures = Vec::new();
+        for account in list {
+            let name = format!("{} ({})", account.username, provider.name());
+            let failed =
+                |reason: &str| format!("Connected account {name} couldn't push here: {reason}.");
+            let Some(credential) = push_credential(store, &account.id, &source) else {
+                failures.push(failed("its saved sign-in couldn't be read; reconnect it"));
+                continue;
+            };
+            let network = || account_network(&credential, &source);
+            match run(network(), &dry_run) {
+                Ok(output) if reached_remote(&output) => {}
+                Ok(output) => {
+                    failures.push(failed(account_failure(&String::from_utf8_lossy(
+                        &output.stderr,
+                    ))));
+                    continue;
+                }
+                Err(_) => {
+                    failures.push(failed("the provider couldn't be reached"));
+                    continue;
+                }
+            }
+            let mut output = run(network(), push).map_err(|mut error| {
+                error.message = credential.redact(&error.message);
+                error
+            })?;
+            for stream in [&mut output.stdout, &mut output.stderr] {
+                *stream = credential
+                    .redact(&String::from_utf8_lossy(stream))
+                    .into_bytes();
+            }
+            return Ok((
+                output,
+                vec![format!("Signed in with connected account {name}.")],
+            ));
+        }
+        Ok((run(normal()?, push)?, failures))
+    }
+}
+
+/// Why the provider refused an account's dry run, from Git's (never shown) stderr.
+fn account_failure(stderr: &str) -> &'static str {
+    let stderr = stderr.to_lowercase();
+    let has = |texts: &[&str]| texts.iter().any(|text| stderr.contains(text));
+    if has(&["oauth app access restrictions", "third-parties is limited"]) {
+        "the organization hasn't approved Gitty"
+    } else if has(&["saml", "single sign-on"]) {
+        "it must be authorized for the organization's single sign-on"
+    } else if has(&[
+        "returned error: 401",
+        "authentication failed",
+        "could not read",
+    ]) {
+        "its sign-in expired or was revoked; reconnect it"
+    } else if has(&[
+        "403",
+        "permission to",
+        "denied",
+        "tf401019",
+        "repository not found",
+    ]) {
+        "it has no write access to this repository"
+    } else {
+        "the provider couldn't be reached"
+    }
+}
+
+/// Git options for pushing with one account's token: no credential helper to
+/// fall back to another account, and no redirect that could carry the token away.
+fn account_network(credential: &CloneCredential, source: &str) -> NetworkArgs {
+    let (mut a, mut env) = network_args(false, None);
+    a.extend(args(&[
+        "-c",
+        "credential.helper=",
+        "-c",
+        &format!("http.{source}.followRedirects=false"),
+        "-c",
+        &format!("http.{source}.sslVerify=true"),
+    ]));
+    env.push(("GIT_ALLOW_PROTOCOL".into(), "https".into()));
+    env.extend(credential.config_env());
+    (a, env)
+}
+
+/// A porcelain ref status line means the push got past authentication.
+fn reached_remote(output: &Output) -> bool {
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut fields = line.splitn(3, '\t');
+        fields.next().is_some_and(|flag| flag.len() == 1)
+            && fields.next().is_some_and(|refs| refs.contains(':'))
+    })
+}
+
+/// The push failed to authenticate, so nothing reached the remote and no hook
+/// ran (Git runs pre-push only after connecting).
+fn needs_sign_in(output: &Output) -> bool {
+    const AUTH: [&str; 9] = [
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "returned error: 401",
+        "returned error: 403",
+        "permission to",
+        "repository not found",
+        "tf401019",
+    ];
+    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+    !output.success && !reached_remote(output) && AUTH.iter().any(|text| stderr.contains(text))
+}
+
+/// Appends the account notes to the action's output or error, one per line.
+fn account_notes(result: Result<ActionOutput>, notes: Vec<String>) -> Result<ActionOutput> {
+    let append = |text: &mut String| {
+        for note in &notes {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(note);
+        }
+    };
+    match result {
+        Ok(mut done) => {
+            append(&mut done.output);
+            Ok(done)
+        }
+        Err(mut error) => {
+            append(&mut error.message);
+            Err(error)
         }
     }
 }
@@ -1102,6 +1298,67 @@ fn action_verb(action: &RemoteAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts_stand_in_only_when_nothing_reached_the_remote_for_lack_of_sign_in() {
+        let output = |success: bool, stdout: &str, stderr: &str| Output {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            success,
+            code: Some(if success { 0 } else { 128 }),
+        };
+        for stderr in [
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            "remote: Permission to team/repo.git denied to someone.\nfatal: unable to access 'https://github.com/team/repo.git/': The requested URL returned error: 403",
+            "fatal: Authentication failed for 'https://dev.azure.com/org/p/_git/r/'",
+        ] {
+            assert!(needs_sign_in(&output(false, "", stderr)), "{stderr}");
+        }
+        let rejected = "To https://github.com/team/repo.git\n!\trefs/heads/a:refs/heads/a\t[rejected] (fetch first)\nDone\n";
+        assert!(reached_remote(&output(false, rejected, "")));
+        assert!(!needs_sign_in(&output(
+            false,
+            rejected,
+            "remote: Permission to team/repo.git denied"
+        )));
+        assert!(!needs_sign_in(&output(
+            false,
+            "",
+            "error: failed to push some refs (pre-push hook declined)"
+        )));
+        assert!(!needs_sign_in(&output(
+            true,
+            "",
+            "terminal prompts disabled"
+        )));
+        let ok = account_notes(
+            Ok(ActionOutput {
+                output: "done".into(),
+            }),
+            vec!["Signed in with connected account octocat (GitHub).".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            ok.output,
+            "done\nSigned in with connected account octocat (GitHub)."
+        );
+        let failed = account_notes(
+            Err(Error::new("git", "rejected")),
+            vec!["a.".into(), "b.".into()],
+        )
+        .unwrap_err();
+        assert_eq!(failed.message, "rejected\na.\nb.");
+        for (stderr, reason) in [
+            ("remote: The `org' organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.", "approved Gitty"),
+            ("remote: The 'org' organization has enabled or enforced SAML SSO.", "single sign-on"),
+            ("fatal: Authentication failed for 'https://dev.azure.com/org/p/_git/r/'", "expired"),
+            ("remote: Permission to team/repo.git denied to octocat.\nfatal: unable to access: The requested URL returned error: 403", "no write access"),
+            ("remote: TF401019: The Git repository with name or identifier r does not exist or you do not have permissions", "no write access"),
+            ("fatal: unable to access: Could not resolve host: github.com", "couldn't be reached"),
+        ] {
+            assert!(account_failure(stderr).contains(reason), "{stderr}");
+        }
+    }
 
     #[test]
     fn headless_network_actions_never_invoke_an_implicit_prompt() {

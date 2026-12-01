@@ -38,6 +38,8 @@ export interface Settings {
   repositoryCommitProfiles: Record<string, string>;
   authorAvatarMode: AuthorAvatarMode;
   graphAuthorAvatars: boolean;
+  /** Offer connected GitHub accounts' no-reply addresses when editing a commit profile. */
+  githubNoReplyProfiles: boolean;
 }
 export const DEFAULT_HISTORY_COLUMNS: HistoryColumnConfig[] = [
   { id: 'refs', visible: true },
@@ -48,12 +50,13 @@ export const DEFAULT_HISTORY_COLUMNS: HistoryColumnConfig[] = [
   { id: 'date', visible: false },
 ];
 export const DEFAULT_SIDEBAR_SECTIONS: SidebarSectionConfig[] = SIDEBAR_SECTION_IDS.map(id => ({ id, visible: true }));
-export const DEFAULT_SETTINGS: Settings = { version: 1, themeMode: 'fixed', themeId: 'gitty-dark', lightThemeId: 'gitty-light', darkThemeId: 'gitty-dark', customThemes: [], diffView: 'unified', diffWrap: false, fontSize: 13, monoFont: MONO_FONTS[0], paneWidths: { sidebar: 240, inspector: 400 }, historyColumns: DEFAULT_HISTORY_COLUMNS, sidebarSections: DEFAULT_SIDEBAR_SECTIONS, commitProfiles: [], repositoryCommitProfiles: {}, authorAvatarMode: 'initials', graphAuthorAvatars: false };
+export const DEFAULT_SETTINGS: Settings = { version: 1, themeMode: 'fixed', themeId: 'gitty-dark', lightThemeId: 'gitty-light', darkThemeId: 'gitty-dark', customThemes: [], diffView: 'unified', diffWrap: false, fontSize: 13, monoFont: MONO_FONTS[0], paneWidths: { sidebar: 240, inspector: 400 }, historyColumns: DEFAULT_HISTORY_COLUMNS, sidebarSections: DEFAULT_SIDEBAR_SECTIONS, commitProfiles: [], repositoryCommitProfiles: {}, authorAvatarMode: 'initials', graphAuthorAvatars: false, githubNoReplyProfiles: false };
 export function validateSettings(value: unknown): Settings {
   if (!value || typeof value !== 'object') throw new Error('Invalid settings.');
   const s = value as Settings;
   if (s.version !== 1) throw new Error('Unsupported settings version.');
   if (typeof s.graphAuthorAvatars !== 'boolean') throw new Error('Invalid graph avatar preference.');
+  if (typeof s.githubNoReplyProfiles !== 'boolean') throw new Error('Invalid GitHub no-reply preference.');
   // Unknown keys are ignored rather than rejected: a blob written by a newer build
   // (one added preference) must not make this build discard every other preference.
   if (!['fixed', 'system'].includes(s.themeMode) || !['unified', 'split'].includes(s.diffView) || !['initials', 'gravatar'].includes(s.authorAvatarMode) || typeof s.diffWrap !== 'boolean' || !Number.isInteger(s.fontSize) || s.fontSize < 11 || s.fontSize > 22 || !MONO_FONTS.includes(s.monoFont as typeof MONO_FONTS[number]) || !Array.isArray(s.customThemes) || s.customThemes.length > MAX_CUSTOM_THEMES) throw new Error('Invalid preference values.');
@@ -94,6 +97,8 @@ export function readSettings(storage: PreferenceStorage): { settings: Settings; 
       if (parsed && typeof parsed === 'object') for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) if (!(key in parsed)) parsed[key] = fallback;
       // Mirrors the default backfill for the list's own new entry: a section saved before it existed gains its default.
       if (parsed && Array.isArray(parsed.sidebarSections) && !parsed.sidebarSections.some((section: { id?: string }) => section?.id === 'stash')) parsed.sidebarSections.push({ id: 'stash', visible: true });
+      // Pre-release builds offered automatic `github-<account>` profiles; drop selections of them instead of rejecting every preference.
+      if (parsed?.repositoryCommitProfiles && typeof parsed.repositoryCommitProfiles === 'object') for (const [key, id] of Object.entries(parsed.repositoryCommitProfiles)) if (typeof id === 'string' && id.startsWith('github-')) delete parsed.repositoryCommitProfiles[key];
       return { settings: validateSettings(parsed), error: null };
     }
     const legacy = storage.getItem('gitty:theme');

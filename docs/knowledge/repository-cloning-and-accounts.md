@@ -8,6 +8,8 @@ sources:
     resource: ../../crates/gitty-core/src/provider_repositories.rs
   - id: accounts
     resource: ../../crates/gitty-core/src/provider_accounts.rs
+  - id: push
+    resource: ../../crates/gitty-core/src/remote.rs
   - id: clone
     resource: ../../crates/gitty-core/src/clone.rs
   - id: browser
@@ -61,6 +63,18 @@ helper/prompt fallback and redirects, and redact tokens from progress/errors.
 Cloning never stores those credentials in repository configuration or selects the
 account for subsequent fetch/pull/push.[^accounts][^discovery][^clone]
 
+Later native HTTPS pushes to GitHub.com, GitLab.com or Azure DevOps (branch, tag
+and origin branch deletion) may borrow a connected account of that provider, but
+only as a fallback: the push first runs with normal Git authentication and no
+prompts, and accounts are tried (dry run first, tokens read one at a time) only
+after an authentication failure that reached no ref. The success notice names
+the account used; when none works, the result lists a classified reason per
+account. Fetch and pull never use accounts. Commit profiles stay independent of
+accounts: an off-by-default setting only lets the profile editor fill in a
+connected GitHub account's no-reply identity. Unit tests cover URL
+matching, account ordering and the sign-in-failure classification; no test
+exercises a live provider push.[^push][^discovery][^contract]
+
 Account-based clones require native destinations and canonical cloud HTTPS URLs;
 WSL, SSH, Bitbucket and self-hosted accounts use neither this browser nor its token
 injection. URL cloning still supports configured Git/SSH credentials and WSL helper
@@ -84,6 +98,7 @@ permissions, OAuth registrations, or Windows/WSL execution.[^browser][^ui-tests]
 
 [^discovery]: Provider listing, URL validation, clone credentials and Rust tests.
 [^accounts]: Credential storage and refreshed token lookup.
+[^push]: Account fallback for native pushes (`push_with_accounts`) and its tests.
 [^clone]: Shared clone subprocess and publication lifecycle.
 [^browser]: Browser loading, filtering and request invalidation.
 [^entry]: Account/URL clone form and destination choice.

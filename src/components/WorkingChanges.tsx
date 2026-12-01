@@ -82,10 +82,10 @@ export function WorkingChanges({ session, status, revision, busy, mutationBlocke
     <summary title={selectedProfile ? `${selectedProfile.name} <${selectedProfile.email}>` : 'Uses the repository’s own Git identity'} onClick={event => { event.preventDefault(); updateUi(current => ({ ...current, identityOpen: !current.identityOpen })); }}>
       <Icons.User size={12} aria-hidden="true" /><span className="composer-identity-role">{amending ? 'Committer' : 'Commit as'}</span>{' '}<span className="composer-identity-name">{identityName}</span><Icons.ChevronDown size={12} className="composer-identity-chevron" aria-hidden="true" />
     </summary>
-    <div className="composer-identity-panel"><label htmlFor={`${composerId}-identity`}>{amending ? 'Committer profile' : 'Commit as'}</label><select id={`${composerId}-identity`} value={selectedProfile?.id ?? ''} disabled={!!operation || busy || mutationBlocked} onChange={event => { const id = event.target.value; updateSettings(current => { const selections = { ...current.repositoryCommitProfiles }; if (id) selections[profileKey] = id; else delete selections[profileKey]; return { repositoryCommitProfiles: selections }; }); }}>
+    <div className="composer-identity-panel"><label htmlFor={`${composerId}-identity`}>{amending ? 'Committer profile' : 'Commit as'}</label><select id={`${composerId}-identity`} aria-describedby={`${composerId}-identity-hint`} value={selectedProfile?.id ?? ''} disabled={!!operation || busy || mutationBlocked} onChange={event => { const id = event.target.value; updateSettings(current => { const selections = { ...current.repositoryCommitProfiles }; if (id) selections[profileKey] = id; else delete selections[profileKey]; return { repositoryCommitProfiles: selections }; }); }}>
       <option value="">Repository Git identity (default)</option>
       {settings.commitProfiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name} · {profile.email}</option>)}
-    </select><button type="button" className="text-button" onClick={() => openSettings('Commit profiles')}>Manage profiles…</button></div>
+    </select><small id={`${composerId}-identity-hint`}>Sets the author name and email only. It doesn’t choose the account that pushes.</small><button type="button" className="text-button" onClick={() => openSettings('Commit profiles')}>Manage profiles…</button></div>
   </details>;
   const pending = useRef(false);
   const previousActivePath = useRef(activePath);
@@ -301,7 +301,7 @@ export function WorkingChanges({ session, status, revision, busy, mutationBlocke
             </div>
           </section>; })}
         </div>
-        <form className={`commit-composer${ui.composerCollapsed ? ' is-collapsed' : ''}`} aria-label="Commit composer" onSubmit={event => { event.preventDefault(); if (!composerDraft.subject.trim() || groups.conflict.length) return; if (amending && amendReady && status && session.head) void perform({ kind: 'amend', message: commitMessage(composerDraft), identity, expectedHead: session.head, expectedHeadRef: session.headRef, expectedStatusFingerprint: status.fingerprint }); else if (!amending && stagedCount) void perform({ kind: 'commit', message: commitMessage(composerDraft), identity }); }}>
+        <form className={`commit-composer${ui.composerCollapsed ? ' is-collapsed' : ''}`} aria-label="Commit composer" onSubmit={event => { event.preventDefault(); if (!composerDraft.subject.trim() || groups.conflict.length) return; if (amending && amendReady && status && session.head) void perform({ kind: 'amend', message: commitMessage(composerDraft), identity, expectedHead: session.head, expectedHeadRef: session.headRef, expectedStatusFingerprint: status.fingerprint }); else if (!amending && stagedCount) void perform({ kind: 'commit', message: commitMessage(composerDraft), identity, ...(status?.indexFingerprint ? { expectedIndexFingerprint: status.indexFingerprint } : {}) }); }}>
           <div className="composer-heading">
             <h2><Icons.GitCommitHorizontal size={16} />{amending ? 'Rewrite last commit' : 'Create commit'}</h2>
             <span>{stagedCount} staged</span>

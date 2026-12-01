@@ -1,6 +1,7 @@
 use crate::{
     dto::{Error, RepositoryLocation, Result},
     process::{self, args},
+    provider_accounts::AccountStore,
     repository::{resolve, Repository, Service},
 };
 use serde::{Deserialize, Serialize};
@@ -118,7 +119,19 @@ impl Service {
         request: BranchDeleteRequest,
         askpass: Option<&crate::askpass::AskpassRegistry>,
     ) -> Result<BranchDeleteResult> {
-        self.mutate(handle, |repo| repo.delete_branch(request, askpass))
+        self.delete_branch_with_accounts(handle, request, askpass, None)
+    }
+
+    pub fn delete_branch_with_accounts(
+        &self,
+        handle: &str,
+        request: BranchDeleteRequest,
+        askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
+    ) -> Result<BranchDeleteResult> {
+        self.mutate(handle, |repo| {
+            repo.delete_branch(request, askpass, accounts)
+        })
     }
 
     pub fn delete_branches(
@@ -127,7 +140,19 @@ impl Service {
         request: BranchBatchDeleteRequest,
         askpass: Option<&crate::askpass::AskpassRegistry>,
     ) -> Result<BranchBatchDeleteResult> {
-        self.mutate(handle, |repo| repo.delete_branches(request, askpass))
+        self.delete_branches_with_accounts(handle, request, askpass, None)
+    }
+
+    pub fn delete_branches_with_accounts(
+        &self,
+        handle: &str,
+        request: BranchBatchDeleteRequest,
+        askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
+    ) -> Result<BranchBatchDeleteResult> {
+        self.mutate(handle, |repo| {
+            repo.delete_branches(request, askpass, accounts)
+        })
     }
 }
 
@@ -178,6 +203,7 @@ impl Repository {
         &self,
         request: BranchDeleteRequest,
         askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
     ) -> Result<BranchDeleteResult> {
         let BranchDeleteRequest {
             branch,
@@ -277,6 +303,7 @@ impl Repository {
                     format!("delete origin/{branch}"),
                     &[(branch.as_str(), current.as_str())],
                     askpass,
+                    accounts,
                 )?;
                 if !output.success {
                     return Err(crate::remote::network_result(output, wsl).unwrap_err());
@@ -307,6 +334,7 @@ impl Repository {
         &self,
         request: BranchBatchDeleteRequest,
         askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
     ) -> Result<BranchBatchDeleteResult> {
         let BranchBatchDeleteRequest {
             branches,
@@ -515,7 +543,8 @@ impl Repository {
         } else {
             format!("delete {} origin branches", deletions.len())
         };
-        let pushed = self.push_origin_deletions(&reviewed_url, label, &deletions, askpass);
+        let pushed =
+            self.push_origin_deletions(&reviewed_url, label, &deletions, askpass, accounts);
         let results: Vec<BranchDeleteTargetResult> = match pushed {
             Err(error) => {
                 let status = if error.code == "mutationUnverified" {
@@ -646,13 +675,12 @@ impl Repository {
         label: String,
         deletions: &[(&str, &str)],
         askpass: Option<&crate::askpass::AskpassRegistry>,
+        accounts: Option<&AccountStore>,
     ) -> Result<(process::Output, bool)> {
         let wsl = matches!(self.location(), RepositoryLocation::Wsl { .. });
         // An SSH repository pushes from its own host with its own keys;
         // there is no local askpass bridge to lend it.
         let ssh = matches!(self.location(), RepositoryLocation::Ssh { .. });
-        let mut a = Vec::new();
-        crate::credentials::configure(&mut a, self.location(), url)?;
         let prompt_context =
             || crate::askpass::AskpassContext::new(&self.session.name, label.clone());
         #[cfg(windows)]
@@ -671,29 +699,34 @@ impl Repository {
             (false, Some(registry)) => Some(registry.start_operation_with(prompt_context())),
             _ => None,
         };
-        let (network, env) = match (&wsl_bridge, askpass) {
-            (Some((path, guard)), Some(registry)) => {
-                crate::remote::network_args_wsl(path, registry, guard.token())
-            }
-            _ => {
-                let (mut network, env) =
-                    crate::remote::network_args(askpass.is_some(), native_bridge.as_ref());
-                if wsl && askpass.is_some() {
-                    crate::remote::allow_credential_helper_ui(&mut network);
+        let normal = || -> Result<_> {
+            let mut a = Vec::new();
+            crate::credentials::configure(&mut a, self.location(), url)?;
+            let (network, env) = match (&wsl_bridge, askpass) {
+                (Some((path, guard)), Some(registry)) => {
+                    crate::remote::network_args_wsl(path, registry, guard.token())
                 }
-                (network, env)
-            }
+                _ => {
+                    let (mut network, env) =
+                        crate::remote::network_args(askpass.is_some(), native_bridge.as_ref());
+                    if wsl && askpass.is_some() {
+                        crate::remote::allow_credential_helper_ui(&mut network);
+                    }
+                    (network, env)
+                }
+            };
+            a.extend(network);
+            Ok((a, env))
         };
-        a.extend(network);
-        a.extend(args(&crate::remote::SAFE_PUSH));
+        let mut push = args(&crate::remote::SAFE_PUSH);
         for (branch, oid) in deletions {
-            a.push(format!("--force-with-lease=refs/heads/{branch}:{oid}"));
+            push.push(format!("--force-with-lease=refs/heads/{branch}:{oid}"));
         }
-        a.extend(args(&["--", "origin"]));
+        push.extend(args(&["--", "origin"]));
         for (branch, _) in deletions {
-            a.push(format!(":refs/heads/{branch}"));
+            push.push(format!(":refs/heads/{branch}"));
         }
-        let output = self.write(&a, &env, &[], 0)?;
+        let (output, _) = self.push_with_accounts(accounts, url, &push, normal)?;
         Ok((output, wsl))
     }
 

@@ -620,6 +620,7 @@ impl AgentService {
                         &p.handle,
                         &p.message,
                         p.identity.as_ref(),
+                        p.expected_index_fingerprint.as_deref(),
                     )?)
                 }
                 "repository_amend_commit" => {

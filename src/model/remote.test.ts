@@ -72,6 +72,8 @@ describe('success notifications', () => {
     expect(remoteSuccessMessage({ kind: 'push' }, pushOutput, 'feat/branch-actions')).toBe('Pushed feat/branch-actions.');
     expect(remoteSuccessMessage({ kind: 'push', remote: 'origin', branch: 'feat/branch-actions' }, pushOutput)).toBe('Pushed feat/branch-actions to origin.');
     expect(remoteSuccessMessage({ kind: 'push' }, '')).toBe('Pushed changes.');
+    expect(remoteSuccessMessage({ kind: 'pushTag', remote: 'origin', tag: 'v1', expectedOid: 'tagged' }, `${pushOutput}\nSigned in with connected account octocat (GitHub).`)).toBe('Pushed tag v1 to origin. Signed in with connected account octocat (GitHub).');
+    expect(remoteSuccessMessage({ kind: 'push' }, `${pushOutput}\nConnected account a (GitHub) couldn't push here: it has no write access to this repository.`)).toBe('Pushed changes. Connected account a (GitHub) couldn\'t push here: it has no write access to this repository.');
   });
 
   it('distinguishes a no-op push from publishing an existing remote branch', () => {

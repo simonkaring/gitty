@@ -19,7 +19,7 @@ Ordinary index/commit writes use these commands:
 - `repository_watch({handle}) -> {active: boolean, reason: string | null, message: string | null}` (see [Change events](#change-events))
 - `repository_stage_hunk({handle, path: string, hunkIndex: number, fingerprint: string, lineIndices?: number[]}) -> void`
 - `repository_unstage_hunk({handle, path: string, hunkIndex: number, fingerprint: string, lineIndices?: number[]}) -> void`
-- `repository_create_commit({handle, message: string, identity?: {name: string, email: string}}) -> {oid: string}`
+- `repository_create_commit({handle, message: string, identity?: {name: string, email: string}, expectedIndexFingerprint?: string}) -> {oid: string}`
 - `repository_amend_commit({handle, message: string, identity?: {name: string, email: string}, expectedHead: string, expectedHeadRef: string | null, expectedStatusFingerprint: string, messageOnly?: boolean, requireUnpushed?: boolean}) -> {oid: string}`
  - `repository_git_identity({handle}) -> RepositoryGitIdentity`: `local` and `effective` name/email pairs plus `effectiveSources` for each field (`repository`, `repositoryInclude`, `worktree`, `global`, `system`, `command`, `other`, or `null`).
 - `repository_set_git_identity({handle, identity: {name: string, email: string}, expectedLocal: {name: string | null, email: string | null}}) -> RepositoryGitIdentity`
@@ -403,7 +403,10 @@ cancellation/cleanup every 25 ms while workers remain, then joins them, to catch
 work admitted immediately before shutdown. Already-started writes retain their
 normal outcome and are not claimed rolled back. Native watcher, Git activity,
 clone-progress, and opt-in prompt events use versioned envelopes.
-`repository_watch` reports watching as unsupported in this headless host.
+`repository_watch` starts the native filesystem watcher, as on the desktop, and
+emits `repository_changed`; WSL/SSH sessions and a watcher that cannot start
+(such as an exhausted inotify limit) report `{active: false, reason}`, so the
+client polls instead.
 
 When started with `--accounts-file PATH`, stdio exposes provider token connection,
 device OAuth start/poll/cancel, and existing account-backed provider operations.
@@ -436,9 +439,8 @@ repository method for one native-local session. The strict JSON params file is
 limited to 1 MiB and must not provide a `handle`; the command assigns one and
 closes the session after dispatch. Use `-` for stdin. Reviews whose authority is
 session-local (including worktree review tokens) must be reviewed and executed
-within the same `serve --stdio` process. The stdio implementation is sequential:
-review token state is not portable. The stdio dispatcher has bounded concurrent
-requests. Cancellation remains method-specific; provider OAuth has an explicit
+within the same `serve --stdio` process: review token state is not portable.
+The stdio dispatcher has bounded concurrent requests. Cancellation remains method-specific; provider OAuth has an explicit
 cancel method.
 Each serialized response is capped at 4 MiB.
 
@@ -750,6 +752,17 @@ targeted conflict resolutions have the additional contract documented below.
    after the command, so it is accurate even if a post-commit hook moved HEAD
    again. If Git fails but HEAD moved anyway, or if HEAD cannot be confirmed, the
    result is `mutationUnverified` rather than a plain failure.
+  Optional `expectedIndexFingerprint` is the status `indexFingerprint` the user
+  reviewed: it hashes HEAD, its symbolic ref and `(path, index mode, index object)`
+  for every path whose index entry differs from HEAD (from porcelain v2, with a
+  staged rename's source as a removal). A mismatch under the mutation lock returns
+  `staleOperation` before Git runs; restaged content under unchanged status letters
+  and a branch switch at the same OID both count. The check is not atomic with Git's
+  own index lock, and hooks may restage, so afterwards the commit's `diff-tree`
+  against its parent (or the empty tree) and the ref read again are hashed the same
+  way; a difference is `mutationUnverified` naming the new commit. It needs no
+  complete untracked scan. The desktop composer sends it; the one-shot CLI `commit`
+  and the terminal client (which pins the full staged entries itself) do not.
 - Amend runs `git commit --quiet --amend --file=-` by default: the message is
   rewritten and the current staged index is folded into the new commit, never
   unstaged content. It requires an existing HEAD and revalidates the expected HEAD OID,
@@ -993,6 +1006,38 @@ exactly-full final page is reported truncated); Bitbucket when the envelope has 
   the TUI may query that exact ref at the reviewed push URL without changing
   local refs. That lookup describes the server's current state, not whether
   a previous push landed. These reviews are not new IPC or stdio methods.
+- Connected accounts are a sign-in fallback for desktop native pushes
+  (`repository_remote_action` push, publish, `pushTag`, `deleteRemoteTag`, and
+  origin deletion in `repository_delete_branch(es)`) to a single canonical
+  HTTPS push URL on GitHub.com, GitLab.com or `dev.azure.com` (an Azure
+  `org@` user name is dropped for the header scope). When a connected account
+  of that provider exists, the push first runs with normal Git authentication
+  and no prompts. Only when it fails with an authentication error and no
+  porcelain ref status (so nothing reached the remote and no pre-push hook ran)
+  is each account tried with `push --dry-run --no-verify`, a GitHub account
+  whose cached no-reply address matches the effective `user.email` first;
+  tokens are read one account at a time. The first account that reaches ref
+  negotiation (the provider requires write access for it) performs the real
+  push, and the action output ends with
+  `Signed in with connected account <name> (<Provider>).`. When none does, or
+  account metadata cannot be read, the push runs again with normal
+  interactive authentication, and its output or error ends with one
+  `Connected account <name> (<Provider>) couldn't push here: <reason>.` line
+  per tried account. The reason is classified from the dry run's stderr
+  (organization app restrictions, SSO authorization, expired sign-in, no write
+  access, unreachable); the raw stderr is never shown. Origin branch deletion
+  uses the same fallback but does not report these notes. Fetch and pull never use accounts; WSL, SSH and
+  TUI/stdio pushes never do either.
+  `provider_github_commit_profiles` resolves and caches GitHub no-reply addresses
+  using the authenticated account's numeric ID and login, and the display name
+  when Git accepts it as an identity (otherwise the login). The desktop calls it
+  only from the commit-profile editor, when the off-by-default
+  `githubNoReplyProfiles` preference is on, to fill in an ordinary saved profile.
+  The token is supplied as a URL-scoped header in Git's process config,
+  with TLS verification enabled, redirects and credential fallback disabled.
+  Local hooks still run and inherit Git's process environment; use connected
+  credentials in repositories whose local hooks you trust. The provider
+  authorizes the push independently of the commit author and committer.
 - Background fetch remains noninteractive (`credential.interactive=false` plus
   `GCM_INTERACTIVE=false`) and can use existing credentials and SSH agents.
   Explicit clone/fetch/pull/push (and origin branch deletion) allow helper

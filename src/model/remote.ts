@@ -81,6 +81,12 @@ export function sortStashes(entries: StashEntry[]): StashEntry[] {
 /** Success notices use the requested action, not Git's terminal report. Only
  * recognize known no-op results; never guess a remote from an upstream label. */
 export function remoteSuccessMessage(action: RemoteActionRequest, output: string, currentBranch?: string | null): string {
+  const message = remoteActionMessage(action, output, currentBranch);
+  const accounts = output.match(/^(?:Signed in with connected account|Connected account) .+$/gm);
+  return accounts ? `${message} ${accounts.join(' ')}` : message;
+}
+
+function remoteActionMessage(action: RemoteActionRequest, output: string, currentBranch?: string | null): string {
   if (action.kind === 'fetch' || action.kind === 'backgroundFetch') {
     return action.remote ? `Fetched updates from ${action.remote}.` : 'Fetched remote updates.';
   }

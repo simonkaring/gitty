@@ -79,6 +79,14 @@ async fn list_provider_accounts(
 }
 
 #[tauri::command]
+async fn provider_github_commit_profiles(
+    state: tauri::State<'_, Accounts>,
+) -> Result<Vec<provider_accounts::GithubCommitProfile>> {
+    let accounts = state.inner().clone();
+    blocking(move || accounts.github_commit_profiles()).await
+}
+
+#[tauri::command]
 async fn provider_connect_token(
     state: tauri::State<'_, Accounts>,
     provider: provider_accounts::Provider,
@@ -233,12 +241,14 @@ async fn repository_sync_info(
 async fn repository_remote_action(
     state: tauri::State<'_, Shared>,
     registry: tauri::State<'_, Arc<crate::askpass::AskpassRegistry>>,
+    accounts: tauri::State<'_, Accounts>,
     handle: String,
     action: RemoteAction,
 ) -> Result<ActionOutput> {
-    let registry = Some(registry.inner().clone());
+    let registry = registry.inner().clone();
+    let accounts = accounts.inner().clone();
     with_service(state, move |s| {
-        s.remote_action(&handle, action, registry.as_deref())
+        s.remote_action_with_accounts(&handle, action, Some(&registry), Some(&accounts))
     })
     .await
 }
@@ -308,12 +318,14 @@ async fn repository_run_operation(
 async fn repository_delete_branch(
     state: tauri::State<'_, Shared>,
     registry: tauri::State<'_, Arc<crate::askpass::AskpassRegistry>>,
+    accounts: tauri::State<'_, Accounts>,
     handle: String,
     request: branch_delete::BranchDeleteRequest,
 ) -> Result<branch_delete::BranchDeleteResult> {
     let registry = registry.inner().clone();
+    let accounts = accounts.inner().clone();
     with_service(state, move |s| {
-        s.delete_branch(&handle, request, Some(&registry))
+        s.delete_branch_with_accounts(&handle, request, Some(&registry), Some(&accounts))
     })
     .await
 }
@@ -321,12 +333,14 @@ async fn repository_delete_branch(
 async fn repository_delete_branches(
     state: tauri::State<'_, Shared>,
     registry: tauri::State<'_, Arc<crate::askpass::AskpassRegistry>>,
+    accounts: tauri::State<'_, Accounts>,
     handle: String,
     request: branch_delete::BranchBatchDeleteRequest,
 ) -> Result<branch_delete::BranchBatchDeleteResult> {
     let registry = registry.inner().clone();
+    let accounts = accounts.inner().clone();
     with_service(state, move |s| {
-        s.delete_branches(&handle, request, Some(&registry))
+        s.delete_branches_with_accounts(&handle, request, Some(&registry), Some(&accounts))
     })
     .await
 }
@@ -612,9 +626,15 @@ async fn repository_create_commit(
     handle: String,
     message: String,
     identity: Option<CommitIdentity>,
+    expected_index_fingerprint: Option<String>,
 ) -> Result<CreatedCommit> {
     with_service(state, move |s| {
-        s.create_commit_with_identity(&handle, &message, identity.as_ref())
+        s.create_commit_with_identity(
+            &handle,
+            &message,
+            identity.as_ref(),
+            expected_index_fingerprint.as_deref(),
+        )
     })
     .await
 }
@@ -818,6 +838,7 @@ pub fn run() {
             app_start_dragging,
             app_launch_path,
             list_provider_accounts,
+            provider_github_commit_profiles,
             provider_connect_token,
             provider_oauth_start,
             provider_oauth_poll,

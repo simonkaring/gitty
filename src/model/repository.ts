@@ -31,7 +31,7 @@ export interface CommitEditEligibility { canEditMessage: boolean; editDisabledRe
 export interface HistoryPage { commits: CommitSummary[]; cursor: string | null; generation: string; shallow: boolean; /** Backend time for the first page of a freshly walked snapshot history. */ firstPageMillis?: number }
 export interface HistoryQuery { branch?: string }
 export interface StatusEntry { path: string; oldPath: string | null; indexStatus: string; worktreeStatus: string; conflicted: boolean; untracked: boolean }
-export interface RepositoryStatus { entries: StatusEntry[]; head: string | null; headRef: string | null; fingerprint: string; warning?: string }
+export interface RepositoryStatus { entries: StatusEntry[]; head: string | null; headRef: string | null; fingerprint: string; /** HEAD, its ref and the staged changes; pins a commit. */ indexFingerprint?: string; warning?: string }
 export type DiffSpec =
   | { kind: 'commit'; oid: string; parent?: string }
   | { kind: 'compare'; base: string; target: string }
@@ -91,7 +91,7 @@ export type RepositoryMutation =
   | { kind: 'ignore'; path: string }
   | { kind: 'stage_hunk'; path: string; hunkIndex: number; fingerprint: string; lineIndices?: number[] }
   | { kind: 'unstage_hunk'; path: string; hunkIndex: number; fingerprint: string; lineIndices?: number[] }
-  | { kind: 'commit'; message: string; identity?: CommitIdentity }
+  | { kind: 'commit'; message: string; identity?: CommitIdentity; expectedIndexFingerprint?: string }
   | { kind: 'amend'; message: string; identity?: CommitIdentity; expectedHead: string; expectedHeadRef: string | null; expectedStatusFingerprint: string;
       /** Rewrite the message only (`git commit --amend --only`, no paths): the index and working tree are untouched and the tree is kept. Default false: the staged index is folded in. */
       messageOnly?: boolean;
@@ -131,7 +131,8 @@ export type RepositoryMutation =
  * raw backend diffs and index entries; they are not atomic external-Git locks.
  * Unsupported/truncated previews have no actionable fingerprint. No patch text
  * is accepted from the client. Both commands leave the working tree untouched.
-  * repository_create_commit({handle, message: string, identity?: CommitIdentity}) -> CreateCommitResult
+  * repository_create_commit({handle, message: string, identity?: CommitIdentity, expectedIndexFingerprint?: string}) -> CreateCommitResult
+  * A stale expectedIndexFingerprint (RepositoryStatus.indexFingerprint) refuses with staleOperation; a commit that then differs from it is mutationUnverified.
   * repository_amend_commit({handle, message, identity?: CommitIdentity, expectedHead, expectedHeadRef, expectedStatusFingerprint, messageOnly?: boolean, requireUnpushed?: boolean}) -> CreateCommitResult
   * Both optional flags default to false and are independent; see BACKEND.md.
   * repository_git_identity({handle}) -> RepositoryGitIdentity

@@ -8,7 +8,7 @@
 use crate::{
     dto::*,
     process::{self, args, Output, CHECK_TIMEOUT, MUTATION_TIMEOUT},
-    repository::{validate_path, Repository},
+    repository::{index_fingerprint, validate_path, Repository},
 };
 use std::collections::HashSet;
 
@@ -598,14 +598,32 @@ impl Repository {
     }
     /// Commits exactly what is staged, with the configured identity, hooks and
     /// signing. No `--no-verify`, `--no-gpg-sign`, `--amend` or `--all`.
+    /// With `expected_index` (a status `indexFingerprint`), a changed HEAD, ref or
+    /// staged set refuses before committing. Another process can still change the
+    /// index between that check and Git's own index lock, and hooks may restage,
+    /// so the commit is compared afterwards and a difference is `mutationUnverified`.
     pub(crate) fn create_commit(
         &self,
         message: &str,
         identity: Option<&CommitIdentity>,
+        expected_index: Option<&str>,
     ) -> Result<CreatedCommit> {
         validate_message(message)?;
         validate_identity(identity)?;
         self.require_writable()?;
+        let reviewed = match expected_index {
+            Some(expected) => {
+                let status = self.status_entries()?;
+                if status.index_fingerprint != expected {
+                    return Err(Error::new(
+                        "staleOperation",
+                        "The staged changes, HEAD or branch changed since they were reviewed. Review them again before committing.",
+                    ));
+                }
+                Some(expected)
+            }
+            None => None,
+        };
         let conflicted = self.unmerged()?;
         if !conflicted.is_empty() {
             return Err(Error::new(
@@ -656,7 +674,22 @@ impl Repository {
             return Err(self.failed(&output));
         }
         match after {
-            Some(oid) if Some(&oid) != before.as_ref() => Ok(CreatedCommit { oid }),
+            Some(oid) if Some(&oid) != before.as_ref() => {
+                if let Some(expected) = reviewed {
+                    // The ref is read again: a branch switch mid-commit must not pass.
+                    let committed = self.terminal_head().and_then(|(_, head_ref)| {
+                        let changes = self.committed_changes(&base, &oid)?;
+                        Ok(index_fingerprint(&before, &head_ref, &changes))
+                    });
+                    if committed.as_deref().ok() != Some(expected) {
+                        return Err(Error::new(
+                            "mutationUnverified",
+                            format!("Committed {oid}, but it differs from the reviewed staged changes: another process or a hook changed the index while committing. Review the commit before continuing."),
+                        ));
+                    }
+                }
+                Ok(CreatedCommit { oid })
+            }
             Some(oid) => Err(Error::new(
                 "mutationUnverified",
                 format!("Git reported success but HEAD still points at {oid}. {UNVERIFIED}"),
@@ -666,6 +699,30 @@ impl Repository {
                 format!("Git reported success but HEAD cannot be resolved. {UNVERIFIED}"),
             )),
         }
+    }
+
+    /// `(path, new mode, new object)` for every path `commit` changed from `base`
+    /// (a commit or the empty tree), in the shape `index_fingerprint` hashes.
+    fn committed_changes(&self, base: &str, commit: &str) -> Result<Vec<(String, String, String)>> {
+        let output = self.check(&["diff-tree", "-r", "-z", "--no-renames", base, commit, "--"])?;
+        if !output.success {
+            return Err(self.failed(&output));
+        }
+        let raw = process::text(output.stdout)?;
+        let mut fields = raw.split('\0').filter(|field| !field.is_empty());
+        let mut changes = vec![];
+        while let Some(meta) = fields.next() {
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let path = fields.next();
+            match (parts.as_slice(), path) {
+                ([_, mode, _, object, _], Some(path)) => {
+                    changes.push((path.to_owned(), (*mode).to_owned(), (*object).to_owned()))
+                }
+                _ => return Err(Error::new("gitParse", "Malformed diff-tree output")),
+            }
+        }
+        changes.sort();
+        Ok(changes)
     }
 
     /// Remote-tracking refs that contain `id`, as short names such as

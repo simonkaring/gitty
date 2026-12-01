@@ -25,6 +25,15 @@ impl Provider {
             Self::Bitbucket => "bitbucket.org",
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Gitlab => "GitLab",
+            Self::AzureDevops => "Azure DevOps",
+            Self::Bitbucket => "Bitbucket",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -35,6 +44,17 @@ pub struct ProviderAccount {
     pub username: String,
     #[serde(default)]
     pub oauth: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_commit_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_commit_name: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct GithubCommitProfile {
+    pub id: String,
+    pub name: String,
+    pub email: String,
 }
 
 pub struct AccountStore {
@@ -86,6 +106,46 @@ impl AccountStore {
     pub fn list(&self) -> Result<Vec<ProviderAccount>> {
         let _guard = lock(&self.lock)?;
         self.read()
+    }
+
+    pub fn github_commit_profiles(&self) -> Result<Vec<GithubCommitProfile>> {
+        let mut profiles = Vec::new();
+        for account in self
+            .list()?
+            .into_iter()
+            .filter(|account| account.provider == Provider::Github)
+        {
+            let (name, email) = match (account.github_commit_name, account.github_commit_email) {
+                (Some(name), Some(email)) => (name, email),
+                _ => {
+                    let Ok((_, token)) = self.credential(&account.id) else {
+                        continue;
+                    };
+                    let Ok((name, email)) =
+                        crate::provider_oauth::github_commit_identity(&token, &account.username)
+                    else {
+                        continue;
+                    };
+                    let _guard = lock(&self.lock)?;
+                    let mut accounts = self.read()?;
+                    let Some(current) =
+                        accounts.iter_mut().find(|current| current.id == account.id)
+                    else {
+                        continue;
+                    };
+                    current.github_commit_name = Some(name.clone());
+                    current.github_commit_email = Some(email.clone());
+                    self.save(&accounts)?;
+                    (name, email)
+                }
+            };
+            profiles.push(GithubCommitProfile {
+                id: format!("github-{}", account.id),
+                name,
+                email,
+            });
+        }
+        Ok(profiles)
     }
 
     pub fn connect_token(
@@ -150,6 +210,8 @@ impl AccountStore {
             provider,
             username,
             oauth,
+            github_commit_email: None,
+            github_commit_name: None,
         };
         Self::key(&account.id)?.set_password(&token).map_err(|_| {
             Error::new(
@@ -240,6 +302,8 @@ mod tests {
                 provider: Provider::Github,
                 username: "alice".into(),
                 oauth: false,
+                github_commit_email: None,
+                github_commit_name: None,
             }])
             .unwrap();
         let data = std::fs::read_to_string(&store.path).unwrap();
