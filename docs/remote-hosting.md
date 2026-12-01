@@ -58,17 +58,18 @@ Both routes share handle mapping, events, reconnect and capability handling.
   any unknown write outcome and reconnects; it never silently becomes Git-only.
 - **Writes are never retried** after a lost response: show "outcome unknown", reconnect,
   reopen, refresh, invalidate cursors and reviews. Push is explicitly unverifiable.
-- **Reviewed commit:** `create_commit` takes the reviewed HEAD ref and OID plus the staged
-  tree id (index only, not worktree status, so a running agent does not make every
-  commit stale). Either guarantee the reviewed tree lands on the reviewed ref with hook
-  semantics preserved, or document the check as best-effort. Update every caller:
-  desktop, TUI, one-shot `commit`, e2e bridge.
+- **Reviewed commit:** `create_commit` takes `expectedIndexFingerprint` (HEAD, its ref and
+  the staged changes; not worktree status, so a running agent does not make every commit
+  stale). A mismatch refuses before Git runs; a write between that check and `git commit`,
+  or a restaging hook, is not prevented but detected afterwards as `mutationUnverified`.
+  The desktop sends it; the TUI pins its own review (`terminal.rs`); one-shot `commit`
+  has no review to pin.
 - **Helper integrity:** CI builds helpers first and embeds their SHA-256 in the desktop
   build. The hash is verified on the host after upload and before first execution; the
   desktop runs only the helper at its own exact versioned path.
 - **Paired hosting:** one supervised `gitty-cli` child per authenticated connection
   (the event queue is single-consumer and the Git activity sink is a process-wide
-  `OnceLock`, `process.rs:803`). Repositories are opened by opaque approved IDs, never by
+  `OnceLock`, `GIT_LOG` in `process.rs`). Repositories are opened by opaque approved IDs, never by
   free paths. Revoking a paired device closes its live sessions and does not touch SSH
   access; the device list says so.
 
@@ -142,7 +143,5 @@ concepts and `README.md` for the contracts it delivers.
   verified, not assumed.
 - Static Linux helper builds with the current dependency set are unverified.
 - Windows OpenSSH command quoting for the helper invocation is unverified.
-- A coding agent may write between Gitty's commit check and `git commit`; the guarantee
-  depends on the phase 0 design.
 - Real NAT, sleep, reconnect and service lifecycle behavior can only be checked on real
   machines; record platform-scoped evidence.
