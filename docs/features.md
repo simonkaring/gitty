@@ -128,6 +128,24 @@ Open the gear button or **Cmd/Ctrl+,** from either workspace, including the nati
 - **Adjustable workspace:** collapse either side pane; resize the inspector by dragging its divider or using arrow keys while it is focused. Inspector width and light/dark preference persist locally. Small windows use overlay panes.
 - **Keyboard and accessibility:** labeled listbox/options with a single Tab stop and Left/Right roving focus across the selected row's branch badges, pick checkbox and actions button (Enter/Space activate, Shift+F10 opens a badge's branch menu, Escape returns to the row), selected and positional metadata, visible focus, semantic buttons, keyboard-accessible tabs and divider, toolbar and context menus that focus their first item and support Arrow/Home/End navigation (Escape closes, Tab leaves), unique element ids when several repository tabs are mounted, native modal focus containment, and reduced-motion support.
 
+## Keyboard shortcuts
+
+| Key                                 | Action                                |
+| ----------------------------------- | ------------------------------------- |
+| `/`                                 | Focus history search                  |
+| `Cmd/Ctrl K`                        | Command palette                       |
+| `↑` / `↓` in history                | Previous / next commit                |
+| `Page Up` / `Page Down` in history  | Move one visible page                 |
+| `Home` / `End` in history           | First / last loaded commit            |
+| `Enter` in history                  | Open commit inspector                 |
+| `Esc`                               | Dismiss menu or dialog                |
+| `Cmd/Ctrl ,`                        | Open settings                         |
+| `Shift F10` in history              | Open selected commit actions          |
+| `←` / `→` on inspector divider      | Resize by 20 px                       |
+| `Home` / `End` on inspector divider | Minimum / maximum width               |
+
+The `/` shortcut is disabled while editing an input. Use the **HEAD** button to reveal the current tip. Sidebar reference names navigate and double-clicking a local branch starts switching to it. Graph branch pills select their tip; use right-click or **Shift+F10** for actions. `All branches` intentionally keeps the complete graph visible.
+
 ## Current limits
 
 Repository tabs, native/WSL cloning, file/hunk/line staging, commits and amend, inline HEAD message editing, branch creation/switching, merge/rebase/interactive rebase/cherry-pick, tags, stashes, background fetch, explicit fetch/pull/push, regular-file and narrowly scoped symlink/submodule conflict resolution, provider pull-request APIs, the command palette, activity log, history column customization, zoom, and settings/custom themes are implemented. The browser demo uses the shared workspace with synthetic history, diffs, and simulated file staging/discard/commits. Directory/file conflicts, merge-preserving rebase, and WSL interactive rebase editing remain unsupported. Opening an existing repository on another machine over SSH is implemented (graph, working changes, staging, commits, operations, fetch/push, conflict editing) with explicit refusals for local-desktop actions, cloning into that host, and interactive rebase editing. See [SSH repository transport](ssh-remote-repositories.md) for the delivered line and the tests behind it; a real tailnet host still needs manual verification. Windows/WSL interactive authentication, native GUI runtime checks, Linux rendering, screen-reader auditing, and signed/notarized artifact installation still need platform verification.

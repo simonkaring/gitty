@@ -20,8 +20,8 @@ sources:
     resource: ../../crates/gitty-core/src/wsl_tests.rs
   - id: contract
     resource: ../../src-tauri/BACKEND.md
-  - id: readme
-    resource: ../../README.md
+  - id: development
+    resource: ../development.md
   - id: windows
     resource: ../../src-tauri/src/lib.rs
   - id: linux-window
@@ -106,7 +106,7 @@ Windows executable path translates for interop. If path translation fails or no
 askpass registry is available, the helper-UI fallback (`credential.interactive=true`)
 remains. Background fetch stays noninteractive. This is
 implemented capability, not a claim of successful Windows/WSL runtime
-verification.[^remote][^askpass][^readme]
+verification.[^remote][^askpass][^development]
 With the bridge, SSH batch mode is disabled so Git can invoke askpass for
 passphrases; strict host-key checking remains enabled. Background and fallback
 SSH behavior stays noninteractive.
@@ -150,7 +150,7 @@ branch (no registry, or `wslpath` translation failed).[^remote]
 
 For runtime scope, use [demo and native verification](demo-and-native-verification.md).
 The [backend contract](../../src-tauri/BACKEND.md#read-semantics) and
-[README prerequisites](../../README.md#desktop) remain the detailed references.
+[desktop prerequisites](../development.md#desktop-prerequisites) remain the detailed references.
 
 [^process]: Transport selection and environment isolation.
 [^remote]: Explicit/background authentication branches and fallback handling.
@@ -160,7 +160,7 @@ The [backend contract](../../src-tauri/BACKEND.md#read-semantics) and
 [^bridge-test]: Construction-level WSL bridge regression.
 [^wsl-tests]: Real Ubuntu temporary-repository scan, snapshot and mutation checks.
 [^contract]: Filesystem, editor, and process-lifecycle platform limits.
-[^readme]: User-facing platform prerequisites.
+[^development]: User-facing platform prerequisites.
 [^watcher]: `Watchers::start` location gate and `unavailable` fallback.
 [^windows]: Window decoration setup and layout IPC.
 [^linux-window]: GTK button layout observation and Linux icons.
