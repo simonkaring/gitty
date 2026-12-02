@@ -81,20 +81,35 @@ attribute detached or short-lived child processes; working sets can double-count
 shared pages. Deep paging, refresh latency, and scrolling are out of scope.[^windows][^windows-probe]
 
 On 2026-12-02, the Windows 11 Enterprise build 26300 Hyper-V VM (AMD EPYC
-9V74, 8 cores / 16 logical processors, 64 GiB, Git 2.56) compared release Gitty,
-GitCraft 0.4.1 (portable ZIP) and GitKraken 12.7.0 on the three synthetic
-fixtures, three runs each after warm-up. Window snapshots from a trial run showed
-each app opening the fixture. Medians on `large-history`: first window 86 ms,
-80 ms and 1.17 s; private memory 205, 318 and 1,945 MiB; idle CPU 0.3%, 0.0%
-and 113% of one core. GitCraft's process tree had no WebView children; Gitty's
-included WebView2. Visual settling was unavailable in every run because another
-window partly covered the apps, and apps used the user's profiles (GitKraken
-restored other tabs). GitHub Desktop 3.7.1 was dropped: it showed no window on
-this VM, even when launched without arguments.[^windows][^windows-probe]
+9V74, 8 cores / 16 logical processors, 64 GiB, Git 2.56) compared Gitty
+(`gitty-bench.exe`), GitCraft 0.4.1 (portable ZIP), GitKraken 12.7.0 and GitHub
+Desktop 3.7.1 on the three synthetic fixtures and a torvalds/linux clone
+(1,509,232 commits on `master`, 960 refs, commit-graph written by fetch, origin
+pointed at itself; 13 case-colliding paths show as changed on NTFS), three runs
+each after warm-up. GitHub Desktop was onboarded without sign-in and had each
+repository added once, so `--cli-open` opened it directly. Medians on
+`large-history`: first window 76, 84, 1,120 and 544 ms; private memory 208, 323,
+1,928 and 666 MiB; idle CPU 0.2%, 0.0%, 115% and 0.0% of one core. On linux the
+18 s sample caught GitCraft mid-load (317 MiB in two runs, 3,980 MiB in one), so a
+single 40 s check run with `PrintWindow` snapshots was recorded: GitKraken showed
+the graph, GitCraft still showed "No commits yet" at 3,706 MiB and ~14 cores,
+GitHub Desktop opened its Changes view, and Gitty's WebView2 snapshot was blank
+(not evidence either way). Private memory there was 400, 3,706, 2,032 and 675
+MiB. GitCraft's process tree had no WebView children; Gitty's included WebView2.
+Visual settling was unavailable because another window partly covered the apps.
+Competitors used the user's profiles and restored tabs.[^windows][^windows-probe]
+
+The same day, on the same VM and linux clone, `bench:backend` (3 iterations)
+measured median tab open 2.15 s, status 458 ms (raw Git 240 ms), first history
+page 1.35 s (raw Git first 200: 1.20 s), 5,000 history rows 2.48 s, commit detail
+67 ms and search 1.50 s. `bench:history:windows --repo <linux> --runs 2`
+measured usable graph 19.67 s with commit-graph off and 10.89 s on, 2,000 rows
+in 7.08 / 7.37 s, 31 ms p95 scroll frame gaps, and external ref update to the
+new HEAD row in 18.08 / 7.67 s.[^backend][^windows-history]
 
 `npm run bench:history:windows` uses a separately identified Gitty release
 build and attaches to a fresh WebView2 via a temporary loopback endpoint. On a
-disposable `large-history` copy it measures graph layout/keyboard readiness,
+disposable copy of `large-history` (or `--repo`) it measures graph layout/keyboard readiness,
 older pages, tail navigation, scroll animation-frame gaps, and watcher-driven
 publication of a new HEAD. Its A/B toggles Git's commit-graph before launch.
 Raw results include per-page elapsed time and idle frame gaps at the same depth

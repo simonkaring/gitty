@@ -66,13 +66,18 @@ public static class BenchWindow {
         } catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    // PrintWindow renders the window itself, so the snapshot is right even when another window covers it.
     public static void Save(IntPtr hwnd, string path) {
         Rect rect;
-        Point origin = new Point(0, 0);
-        if (!GetClientRect(hwnd, out rect) || !ClientToScreen(hwnd, ref origin)) return;
-        using (var image = new Bitmap(rect.Right, rect.Bottom))
+        if (!GetWindowRect(hwnd, out rect)) return;
+        using (var image = new Bitmap(rect.Right - rect.Left, rect.Bottom - rect.Top))
         using (var graphics = Graphics.FromImage(image)) {
-            graphics.CopyFromScreen(origin, Point.Empty, image.Size);
+            IntPtr dc = graphics.GetHdc();
+            PrintWindow(hwnd, dc, 2);
+            graphics.ReleaseHdc(dc);
             image.Save(path);
         }
     }

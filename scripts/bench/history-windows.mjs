@@ -36,7 +36,8 @@ async function webviewEndpoint(profile, child, deadline) {
   while (performance.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Gitty exited before its WebView was available.');
     for (const file of files) {
-      const text = await readFile(file, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; });
+      // EBUSY: WebView2 still has the file open while writing it; retry on the next poll.
+      const text = await readFile(file, 'utf8').catch(error => { if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error; });
       const [port, path] = text?.trim().split(/\r?\n/) ?? [];
       if (/^\d{1,5}$/.test(port ?? '') && Number(port) > 0 && Number(port) <= 65535 && /^\/devtools\/browser\/[\w-]+$/.test(path ?? '')) {
         return `ws://127.0.0.1:${port}${path}`;
@@ -208,14 +209,14 @@ async function measure({ exe, fixture, root, target, timeout, indexed }) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) return console.log(`npm run bench:history:windows -- [--gitty target/release/gitty-bench.exe]
-  [--dir fixture-and-output-root] [--runs 3] [--rows 2000] [--timeout 45]
+  [--dir fixture-and-output-root] [--repo path] [--runs 3] [--rows 2000] [--timeout 45]
   [--commit-graph off|on|both]
 
-Uses a disposable copy of the generated large-history repository and a fresh
+Uses a disposable copy of --repo (default: the generated large-history fixture) and a fresh
 WebView2 profile per run. Build gitty-bench.exe with src-tauri/tauri.bench.conf.json.`);
   if (process.platform !== 'win32') throw new Error('This benchmark requires Windows and WebView2.');
   for (const [key, value] of Object.entries(args)) {
-    if (!['gitty', 'dir', 'runs', 'rows', 'timeout', 'commit-graph'].includes(key) || typeof value !== 'string') {
+    if (!['gitty', 'dir', 'repo', 'runs', 'rows', 'timeout', 'commit-graph'].includes(key) || typeof value !== 'string') {
       throw new Error(`Unknown option or missing value: --${key}`);
     }
   }
@@ -233,7 +234,7 @@ WebView2 profile per run. Build gitty-bench.exe with src-tauri/tauri.bench.conf.
   const exe = await realpath(args.gitty ?? 'target/release/gitty-bench.exe');
   if (!/[\\/]gitty-bench\.exe$/i.test(exe)) throw new Error('Use the separate gitty-bench.exe build to avoid changing your regular profile.');
   const dir = resolve(args.dir ?? benchDir());
-  const fixture = await realpath(join(dir, 'repos', repoName));
+  const fixture = await realpath(args.repo ?? join(dir, 'repos', repoName));
   const commits = Number(git(fixture, ['rev-list', '--count', '--all']));
   if (commits < target) throw new Error('Fixture has fewer commits than --rows.');
   const results = join(dir, 'results');
