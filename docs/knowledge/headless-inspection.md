@@ -18,8 +18,8 @@ sources:
     resource: ../../crates/gitty-core/src/repository.rs
   - id: dto
     resource: ../../crates/gitty-core/src/dto.rs
-  - id: readme
-    resource: ../../README.md
+  - id: tui-and-cli
+    resource: ../tui-and-cli.md
   - id: matrix
     resource: agent-command-matrix.md
   - id: dispatcher

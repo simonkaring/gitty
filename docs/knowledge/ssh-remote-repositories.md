@@ -30,8 +30,8 @@ sources:
     resource: ../../src/components/Welcome.tsx
   - id: welcome-tests
     resource: ../../src/components/Welcome.ssh.test.tsx
-  - id: readme
-    resource: ../../README.md
+  - id: features
+    resource: ../features.md
 ---
 
 # SSH repository transport
@@ -91,7 +91,7 @@ bare remote, refusals, argv shape); `process.rs` unit tests cover the control pa
 validate it with `ssh -G -F /dev/null`, which parses options without connecting or
 reading the developer's SSH configuration (a malformed option fails the test). Authentication, host
 keys, real networks and Windows clients are untested there and need a manual `ssh_test`
-against a real host recorded as platform-scoped evidence.[^ssh-tests][^welcome-tests][^readme][^plan]
+against a real host recorded as platform-scoped evidence.[^ssh-tests][^welcome-tests][^features][^plan]
 
 [^dto]: Location shape and target/path validation.
 [^process]: Transport options, remote script construction, quoting, control socket.
@@ -105,5 +105,5 @@ against a real host recorded as platform-scoped evidence.[^ssh-tests][^welcome-t
 [^welcome-tests]: Mocked-IPC UI tests for the connect form and recents.
 [^ssh-tests]: Shell-double integration coverage and its limits.
 [^contract]: The authoritative IPC and transport contract.
-[^readme]: User-facing prerequisites and the manual-verification note.
+[^features]: User-facing prerequisites and the manual-verification note.
 [^plan]: Design record, delivered scope, and deliberate deviations.

@@ -1,6 +1,6 @@
 # Gitty agent guide
 
-Gitty is a graph-first desktop Git client built with Tauri 2, Rust, React 19, TypeScript, and Vite. See [README.md](README.md) for features and setup; see [src-tauri/BACKEND.md](src-tauri/BACKEND.md) for the native Git and IPC contracts.
+Gitty is a graph-first desktop Git client built with Tauri 2, Rust, React 19, TypeScript, and Vite. See [README.md](README.md) for setup and [docs/features.md](docs/features.md) for detailed behavior; see [src-tauri/BACKEND.md](src-tauri/BACKEND.md) for the native Git and IPC contracts.
 
 ## Where changes belong
 
@@ -23,7 +23,7 @@ Gitty is a graph-first desktop Git client built with Tauri 2, Rust, React 19, Ty
 - At task start, open [the knowledge index](docs/knowledge/index.md), inspect concepts relevant to the task, and verify their claims against linked implementation and tests before relying on them.
 - Assess knowledge impact on every code change. Update affected concepts in the same patch when behavior, contracts, invariants, platform boundaries, verification procedures, or architecture change. Cosmetic or unrelated edits need no knowledge churn.
 - Correct stale claims discovered during work. Code and tests are authoritative; reconcile affected summaries with `src-tauri/BACKEND.md` and `README.md`, preserving unrelated edits. If a discrepancy cannot be resolved, record it explicitly with source links rather than presenting a guess as a contract.
-- Keep concepts short and source-linked; detailed IPC contracts belong in `src-tauri/BACKEND.md`, user setup and features in `README.md`. Keep the index in sync when adding, renaming, or retiring concepts.
+- Keep concepts short and source-linked; detailed IPC contracts belong in `src-tauri/BACKEND.md`, user setup in `README.md`, detailed features in `docs/features.md`, developer checks in `docs/development.md`. Keep the index in sync when adding, renaming, or retiring concepts.
 - Follow [the maintenance workflow](docs/knowledge/maintenance.md), including OKF reserved-file rules. Do not bump freshness dates without substantive source revalidation. Record verification only for checks actually performed, with scope/platform/outcome; never infer human review or runtime coverage from authorship, mocked IPC, or historical results.
 
 ## Checks

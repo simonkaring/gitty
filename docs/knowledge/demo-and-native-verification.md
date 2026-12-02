@@ -14,8 +14,8 @@ sources:
     resource: ../../scripts/e2e/viteBridge.mjs
   - id: e2e
     resource: ../../tests/e2e/real-git.spec.ts
-  - id: readme
-    resource: ../../README.md
+  - id: development
+    resource: ../development.md
   - id: rust-tests
     resource: ../../crates/gitty-core/src/tests.rs
   - id: wsl-tests
@@ -47,20 +47,20 @@ native dialogs, packaged webviews, or other platforms.[^bridge][^e2e]
 | Frontend models and UI | `npm test`; `npm run build` | Vitest behavior and TypeScript/Vite compilation; inspect each test's mocks. |
 | Native Git or IPC | Build frontend first for desktop checks, then `npm run check:rust`, `npm run test:rust`; Rust edits also need `cargo fmt --all -- --check` | Workspace compilation and Rust tests, including real temporary repositories; platform gates still apply. |
 | Standalone engine/CLI | `npm run check:headless`; `npm run test:headless` | Core/CLI compilation and tests without frontend assets, Tauri or a webview. |
-| Browser smoke | `src/components/*.smoke.mjs`, using the README's separate Playwright/Chromium setup | Mocked Tauri interactions; historical scripts may need current-UI updates. |
+| Browser smoke | `src/components/*.smoke.mjs`, using the development guide's separate Playwright/Chromium setup | Mocked Tauri interactions; historical scripts may need current-UI updates. |
 | Real-Git browser E2E | `npx playwright install chromium`, then `npm run test:e2e` | Rendered React app, restricted local bridge, Rust CLI and per-test disposable Git fixtures; not packaged Tauri coverage. |
 | Windows/WSL | On Windows, set `GITTY_WSL_TEST_DISTRO` and run `cargo test -p gitty-core wsl_tests` | Real distribution tests only when enabled; without the variable they return immediately. |
 | SSH transport | `npm run test:rust` on Unix runs `ssh_tests`, which substitute a shell double for the `ssh` client | Quoting, remote environment and stdin framing through a real shell; no authentication, host keys, network, Windows client or real remote host. Use the connect form's **Test connection** (`ssh_test`) for a real host and record its scope. |
-| Packaged desktop | Build and exercise on the target platform using README procedures | Native GUI, authentication, process cleanup, and installation require their own observations. |
+| Packaged desktop | Build and exercise on the target platform using the development guide's procedures | Native GUI, authentication, process cleanup, and installation require their own observations. |
 
-Commands and test scope come from the package scripts, README, and Rust
-fixtures.[^scripts][^readme][^rust-tests][^wsl-tests][^ssh-tests] A host test pass does not
+Commands and test scope come from the package scripts, development guide, and Rust
+fixtures.[^scripts][^development][^rust-tests][^wsl-tests][^ssh-tests] A host test pass does not
 establish Windows/WSL/Linux runtime support or signed-artifact readiness.
 For latency diagnostics, `GITTY_TRACE_PROCESS=1` prints captured subprocess spawn
 and total durations plus mutation-lock waits to the desktop terminal. It omits
 arguments, stdin and environment values. Run WSL timing tests serially with
 `--nocapture --test-threads=1`; elapsed times vary with machine load, while spawn
-counts provide deterministic regression limits.[^readme][^wsl-tests]
+counts provide deterministic regression limits.[^development][^wsl-tests]
 The latency change was checked on Windows with real Ubuntu temporary
 repositories: open (including newline paths), status/content fingerprints,
 stage/commit, fetch/pull/push, metadata scan/snapshot, lock refusal, and reset
@@ -84,7 +84,7 @@ Related: [platform boundaries](native-and-wsl-boundaries.md) and
 [^scripts]: Current npm command definitions.
 [^bridge]: Dev-only bridge authentication, origin checks, fixture allowlist and lifecycle.
 [^e2e]: Rendered-app and independent raw-Git assertions.
-[^readme]: Setup, checks, smoke prerequisites, and runtime gaps.
+[^development]: Setup, checks, smoke prerequisites, and runtime gaps.
 [^rust-tests]: Real Git repository fixtures and platform-specific tests.
 [^wsl-tests]: Conditional real-WSL test setup.
 [^ssh-tests]: SSH shell-double suite and what it deliberately does not exercise.

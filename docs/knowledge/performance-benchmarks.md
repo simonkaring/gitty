@@ -16,8 +16,8 @@ sources:
     resource: ../../scripts/bench/probe.swift
   - id: launch
     resource: ../../crates/gitty-core/src/bench_tests.rs
-  - id: readme
-    resource: ../../README.md
+  - id: development
+    resource: ../development.md
   - id: process
     resource: ../../crates/gitty-core/src/process.rs
   - id: windows
@@ -107,7 +107,7 @@ and deep-scroll p95 frame gaps both measured 31 ms. There was no pre-change
 not just Git process time.[^windows-history]
 
 Results are local observations for one machine and app version; record the
-scope and date with any claim. See the README for invocation.[^readme]
+scope and date with any claim. See the development guide for invocation.[^development]
 
 On macOS/M1 Pro (2026-11-03), five-iteration back-to-back native benchmarks using
 the pre-change release binary and the exit-notification/macOS-shim change measured
@@ -128,7 +128,7 @@ Related: [working changes at scale](working-changes-at-scale.md) and
 [^apps]: Launch, quit, isolated Gitty copy, memory and idle CPU sampling.
 [^probe]: `related`, `usage` and `watch`.
 [^launch]: `launch_path` and `app_launch_path`.
-[^readme]: Performance benchmarks section under Checks.
+[^development]: Performance benchmarks section.
 [^process]: `native_git_program`, `ChildWait`, and program-only trace output.
 [^windows]: Warm-ups, alternating runs, medians, machine specs, executable hashes, and raw JSON.
 [^windows-probe]: Windows window sampling, process snapshots, and owned-app cleanup.

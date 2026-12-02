@@ -135,7 +135,7 @@ Two tracks share phase 0 and the remote session client.
    reboot credential availability.
 
 Each phase updates `src-tauri/BACKEND.md`, the command matrix, the affected knowledge
-concepts and `README.md` for the contracts it delivers.
+concepts and `docs/features.md` for the contracts it delivers.
 
 ## Open risks
 

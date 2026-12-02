@@ -28,7 +28,7 @@ mirror each concept's `description`. Nested indexes have no frontmatter.
 Concepts are draft navigation summaries; code and tests are authoritative.
 Keep a small set of cross-cutting summaries and navigation links. Detailed IPC
 contracts stay in [BACKEND.md](../../src-tauri/BACKEND.md); setup and user-facing
-behavior stay in [README.md](../../README.md). Most sources live outside the
+behavior stay in [README.md](../../README.md) and [features](../features.md). Most sources live outside the
 bundle, so use relative repository links (they resolve only in a repository
 checkout), `sources` entries with `resource`, and stable source IDs for
 attribution footnotes. Prefer named symbols/tests over fragile line-number links.

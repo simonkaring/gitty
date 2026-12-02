@@ -160,7 +160,7 @@ The [backend contract](../../src-tauri/BACKEND.md#read-semantics) and
 [^bridge-test]: Construction-level WSL bridge regression.
 [^wsl-tests]: Real Ubuntu temporary-repository scan, snapshot and mutation checks.
 [^contract]: Filesystem, editor, and process-lifecycle platform limits.
-[^readme]: User-facing platform prerequisites and pending runtime checks.
+[^readme]: User-facing platform prerequisites.
 [^watcher]: `Watchers::start` location gate and `unavailable` fallback.
 [^windows]: Window decoration setup and layout IPC.
 [^linux-window]: GTK button layout observation and Linux icons.

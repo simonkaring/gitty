@@ -12,7 +12,7 @@ const usage = `npm run bench:apps:windows -- --gitty <gitty.exe> --gitcraft <git
   [--observe 8] [--idle 10] [--timeout 30]
 
 Use release executables and an unlocked desktop. Close both apps yourself.
-Durations are in seconds. See README.md for profile and measurement caveats.`;
+Durations are in seconds. See docs/development.md for profile and measurement caveats.`;
 
 function machineInfo() {
   const fallback = { windows: release(), arch: arch(), cpu: cpus()[0]?.model, memoryBytes: totalmem() };
