@@ -41,23 +41,25 @@ Full details: [features](docs/features.md) · [terminal UI and CLI](docs/tui-and
 
 ### Compared with other Git clients (Windows)
 
-| Median of 3 runs | Gitty | GitCraft 0.4.1 | GitKraken 12.7 |
-| --- | --- | --- | --- |
-| First window, 100k-commit repo | 86 ms | 80 ms | 1.17 s |
-| Memory, 100k-commit repo | 205 MiB | 318 MiB | 1,945 MiB |
-| Memory, 2k-commit repo | 149 MiB | 301 MiB | 1,716 MiB |
-| CPU at idle, 8–18 s after launch | 0.3% | 0.0% | 113% |
+| | Gitty | GitCraft 0.4.1 | GitKraken 12.7 | GitHub Desktop 3.7 |
+| --- | --- | --- | --- | --- |
+| First window | 73–79 ms | 67–85 ms | 1.12–1.15 s | 544–572 ms |
+| Memory, 2k-commit repo | 150 MiB | 312 MiB | 1,711 MiB | 664 MiB |
+| Memory, 100k-commit repo | 208 MiB | 323 MiB | 1,928 MiB | 666 MiB |
+| CPU at idle, 100k-commit repo | 0.2% | 0.0% | 115% | 0.0% |
+| Linux kernel: history shown 40 s after launch | yes | no, still loading | yes | no graph |
+| Linux kernel: memory 40 s after launch | 400 MiB | 3,706 MiB | 2,032 MiB | 675 MiB |
 
-Windows 11 VM (AMD EPYC 9V74, 8 cores, 64 GB), Git 2.56, 2026-12-02. "First window" is when the app's window appears, not when the graph is ready. Memory is private bytes of the app and its child processes, including Gitty's WebView2. Each app used its normal profile, so restored tabs count too.
+Medians of 3 runs, except the Linux kernel rows (one run). Windows 11 VM (AMD EPYC 9V74, 8 cores, 64 GB), Git 2.56, 2026-12-02. "First window" is when the window appears, not when history is ready, and idle CPU was sampled 8–18 s after launch. Memory is private bytes of the app and its child processes, including Gitty's WebView2. The Linux kernel repo is torvalds/linux (1.5 million commits).
 
 ### Gitty on each OS
 
 | | Windows 11 (VM) | macOS (M1 Pro) | Linux |
 | --- | --- | --- | --- |
+| Linux kernel repo: launch to usable graph | 10.9 s (19.7 s without commit-graph) | not measured yet | not measured yet |
+| Linux kernel repo: status / search / commit detail | 458 ms / 1.50 s / 67 ms | not measured yet | not measured yet |
 | 100k-commit repo: launch to usable graph | 2.01 s | not measured yet | not measured yet |
-| 100k-commit repo: load 2,000 rows | 1.92 s | not measured yet | not measured yet |
-| Small repo: open | not measured yet | 47 ms | not measured yet |
-| Small repo: commit detail | not measured yet | 106 ms | not measured yet |
+| Small repo: open / commit detail | not measured yet | 47 ms / 106 ms | not measured yet |
 
 Single-machine results; see [how they were measured](docs/knowledge/performance-benchmarks.md) and [how to run them](docs/development.md#performance-benchmarks).
 
