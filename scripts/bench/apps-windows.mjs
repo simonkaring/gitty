@@ -7,12 +7,17 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { benchDir, median, ms, parseArgs, table } from './common.mjs';
 
-const usage = `npm run bench:apps:windows -- --gitty <gitty.exe> --gitcraft <gitcraft.exe>
+const usage = `npm run bench:apps:windows -- --gitty <gitty.exe> [--gitcraft <gitcraft.exe>]
+  [--gitkraken <app-x.y.z/gitkraken.exe>] [--github-desktop <app-x.y.z/GitHubDesktop.exe>]
   [--dir <fixture/output root>] [--repos <path,path>] [--runs 3]
   [--observe 8] [--idle 10] [--timeout 30]
 
-Use release executables and an unlocked desktop. Close both apps yourself.
+Use release executables and an unlocked desktop. Close every compared app yourself.
+For Squirrel-installed apps (GitKraken, GitHub Desktop) pass the versioned app-* executable, not the launcher.
 Durations are in seconds. See docs/development.md for profile and measurement caveats.`;
+
+/** How each app is told to open a repository: the text placed before the quoted path. */
+const LAUNCH = { gitty: '', gitcraft: '', gitkraken: '-p ', 'github-desktop': '--cli-open=' };
 
 function machineInfo() {
   const fallback = { windows: release(), arch: arch(), cpu: cpus()[0]?.model, memoryBytes: totalmem() };
@@ -47,7 +52,7 @@ async function main() {
   if (args.help) return console.log(usage);
   if (process.platform !== 'win32') throw new Error('This comparison runs on Windows only.');
   for (const [key, value] of Object.entries(args)) {
-    if (!['gitty', 'gitcraft', 'dir', 'repos', 'runs', 'observe', 'idle', 'timeout'].includes(key) || typeof value !== 'string') {
+    if (!(key in LAUNCH || ['dir', 'repos', 'runs', 'observe', 'idle', 'timeout'].includes(key)) || typeof value !== 'string') {
       throw new Error(`Unknown option or missing value: --${key}`);
     }
   }
@@ -61,18 +66,20 @@ async function main() {
   const idle = integer('idle', 10, 1, 300);
   const timeout = integer('timeout', 30, 1, 300);
   const dir = resolve(args.dir ?? benchDir());
-  const apps = await Promise.all(['gitty', 'gitcraft'].map(async key => {
-    const candidate = args[key] ?? (key === 'gitty' ? 'target/release/gitty.exe' : null);
-    if (!candidate || !candidate.toLowerCase().endsWith('.exe') || !existsSync(candidate)) {
+  const keys = Object.keys(LAUNCH).filter(key => key === 'gitty' || args[key]);
+  if (keys.length < 2) throw new Error('Supply at least one app to compare with Gitty.');
+  const apps = await Promise.all(keys.map(async key => {
+    const candidate = args[key] ?? 'target/release/gitty.exe';
+    if (!candidate.toLowerCase().endsWith('.exe') || !existsSync(candidate)) {
       throw new Error(`Supply --${key} with the path to its release executable (not its installer).`);
     }
     const exe = await realpath(candidate);
     if (!(await stat(exe)).isFile()) throw new Error(`Not a file: ${exe}`);
     const binary = await readFile(exe);
-    return { key, exe, bytes: binary.length, sha256: createHash('sha256').update(binary).digest('hex') };
+    return { key, exe, launch: LAUNCH[key], bytes: binary.length, sha256: createHash('sha256').update(binary).digest('hex') };
   }));
-  if (apps[0].exe.toLowerCase() === apps[1].exe.toLowerCase() || apps[0].sha256 === apps[1].sha256) {
-    throw new Error('Supply two different executables.');
+  if (new Set(apps.map(app => app.exe.toLowerCase())).size !== apps.length || new Set(apps.map(app => app.sha256)).size !== apps.length) {
+    throw new Error('Supply different executables.');
   }
   const candidates = args.repos
     ? args.repos.split(',')
@@ -85,7 +92,7 @@ async function main() {
   if (new Set(repos.map(path => path.toLowerCase())).size !== repos.length) throw new Error('Duplicate repository path.');
 
   const probe = fileURLToPath(new URL('./probe-windows.ps1', import.meta.url));
-  const compareNames = [...new Set(['gitty', 'gitcraft', ...apps.map(app => basename(app.exe).slice(0, -4))])].join(',');
+  const compareNames = [...new Set(['gitty', ...apps.map(app => basename(app.exe).slice(0, -4))])].join(',');
   const report = {
     date: new Date().toISOString(),
     machine: machineInfo(),
@@ -100,7 +107,7 @@ async function main() {
         console.log(`${app.key} · ${basename(repo)} · ${run ? `run ${run}` : 'warm-up'}`);
         const output = execFileSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', probe,
-          '-Exe', app.exe, '-Repo', repo, '-CompareNames', compareNames,
+          '-Exe', app.exe, '-Repo', repo, ...(app.launch ? [`-LaunchPrefix:${app.launch}`] : []), '-CompareNames', compareNames,
           '-ObserveSeconds', String(observe), '-IdleSeconds', String(idle), '-TimeoutSeconds', String(timeout),
         ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
         const result = JSON.parse(output);

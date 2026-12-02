@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Exe,
     [Parameter(Mandatory=$true)][string]$Repo,
     [Parameter(Mandatory=$true)][string]$CompareNames,
+    [string]$LaunchPrefix = '',
     [int]$ObserveSeconds = 8,
     [int]$IdleSeconds = 10,
     [int]$TimeoutSeconds = 30
@@ -10,7 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $names = $CompareNames -split ','
 if (Get-Process -Name $names -ErrorAction SilentlyContinue) {
-    throw 'Close Gitty and GitCraft before benchmarking. No running apps were closed.'
+    throw "Close $($names -join ', ') before benchmarking. No running apps were closed."
 }
 if (-not [Environment]::UserInteractive) { throw 'Run from an unlocked interactive Windows desktop.' }
 
@@ -65,6 +66,17 @@ public static class BenchWindow {
         } catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
+    public static void Save(IntPtr hwnd, string path) {
+        Rect rect;
+        Point origin = new Point(0, 0);
+        if (!GetClientRect(hwnd, out rect) || !ClientToScreen(hwnd, ref origin)) return;
+        using (var image = new Bitmap(rect.Right, rect.Bottom))
+        using (var graphics = Graphics.FromImage(image)) {
+            graphics.CopyFromScreen(origin, Point.Empty, image.Size);
+            image.Save(path);
+        }
+    }
+
     public static double Changed(int[] previous, int[] current) {
         int changed = 0;
         for (int i = 0; i < current.Length; i++) {
@@ -111,10 +123,13 @@ function Read-Family($root) {
 
 $info = [Diagnostics.ProcessStartInfo]::new()
 $info.FileName = $Exe
-# The only argument is an absolute repo path. Double trailing separators before the closing quote.
-$info.Arguments = '"' + ($Repo -replace '(\\+)$', '$1$1') + '"'
+# The argument is an absolute repo path, after the app's open-repository prefix (such as GitKraken's "-p ").
+# Double trailing separators before the closing quote.
+$info.Arguments = $LaunchPrefix + '"' + ($Repo -replace '(\\+)$', '$1$1') + '"'
 $info.WorkingDirectory = Split-Path -Parent $Exe
-$info.UseShellExecute = $false
+# Shell launch keeps the runner's output pipe out of the app, so daemons it leaves behind
+# (such as GitKraken's GnuPG keyboxd) cannot hold the runner open.
+$info.UseShellExecute = $true
 $app = [Diagnostics.Process]::new()
 $app.StartInfo = $info
 $started = $false
@@ -152,6 +167,10 @@ try {
             }
         }
         Start-Sleep -Milliseconds 100
+    }
+    # Optional proof of what the window showed, to check that each app opened the repository.
+    if ($env:GITTY_BENCH_SNAPSHOTS) {
+        [BenchWindow]::Save($app.MainWindowHandle, (Join-Path $env:GITTY_BENCH_SNAPSHOTS "$([IO.Path]::GetFileNameWithoutExtension($Exe))-$(Split-Path -Leaf $Repo)-$(Get-Date -Format HHmmss).png"))
     }
     $settledMs = $null
     if ($missed -eq 0 -and $changes.Count -gt 0 -and ($lastCapture - $changes[$changes.Count - 1]) -ge 2000) {

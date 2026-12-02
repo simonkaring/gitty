@@ -70,13 +70,27 @@ By default Gitty runs from a re-identified copy so its WebKit tab storage is
 empty; GitKraken uses the user's profile. Visual completion cannot distinguish
 a finished graph from a static loading state.[^apps][^probe][^launch]
 
-`npm run bench:apps:windows` compares release Gitty and GitCraft on the same
-fixtures after warm-up, alternating app order. It refuses to stop apps that
-were already running and uses the current Windows profile. The probe records
+`npm run bench:apps:windows` compares release Gitty with any of GitCraft,
+GitKraken (`-p <repo>`) and GitHub Desktop (`--cli-open=<repo>`) on the same
+fixtures after warm-up, alternating forward and reversed app order. Apps start through the shell so
+daemons they leave behind cannot hold the runner's output pipe open. It refuses
+to stop apps that were already running and uses the current Windows profile. The probe records
 first visible window, sampled on-screen settling (not graph readiness),
 live descendant private/working-set bytes, and sampled idle CPU. It cannot
 attribute detached or short-lived child processes; working sets can double-count
 shared pages. Deep paging, refresh latency, and scrolling are out of scope.[^windows][^windows-probe]
+
+On 2026-12-02, the Windows 11 Enterprise build 26300 Hyper-V VM (AMD EPYC
+9V74, 8 cores / 16 logical processors, 64 GiB, Git 2.56) compared release Gitty,
+GitCraft 0.4.1 (portable ZIP) and GitKraken 12.7.0 on the three synthetic
+fixtures, three runs each after warm-up. Window snapshots from a trial run showed
+each app opening the fixture. Medians on `large-history`: first window 86 ms,
+80 ms and 1.17 s; private memory 205, 318 and 1,945 MiB; idle CPU 0.3%, 0.0%
+and 113% of one core. GitCraft's process tree had no WebView children; Gitty's
+included WebView2. Visual settling was unavailable in every run because another
+window partly covered the apps, and apps used the user's profiles (GitKraken
+restored other tabs). GitHub Desktop 3.7.1 was dropped: it showed no window on
+this VM, even when launched without arguments.[^windows][^windows-probe]
 
 `npm run bench:history:windows` uses a separately identified Gitty release
 build and attaches to a fresh WebView2 via a temporary loopback endpoint. On a
