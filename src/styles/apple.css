@@ -37,9 +37,11 @@ html[data-design='apple'] {
   /* Lane 5 is the system green here, so warnings use the system orange (darkened to read as text on light surfaces). */
   &[data-theme='dark'] {
     --amber: #ff9f0a;
+    --apple-pill-tint: 22%;
   }
   &[data-theme='light'] {
     --amber: #8a4f00;
+    --apple-pill-tint: 34%;
   }
 
   .sidebar.native-sidebar {
@@ -315,18 +317,24 @@ html[data-design='apple'] {
   .commit-row.selected .row-author {
     color: color-mix(in srgb, var(--button-foreground) 78%, transparent);
   }
-  .commit-row.selected .ref-pill,
-  .commit-row.selected .ref-pill.remote-ref,
-  .commit-row.selected .ref-pill.tag-ref,
-  .commit-row.selected .ref-pill.stash-ref,
+  /* Pills keep their own color on the accent selection, made opaque so the blue doesn't show through. */
+  .commit-row.selected .ref-pill:not([data-current='true']) {
+    background: color-mix(in srgb, var(--branch-color, var(--text)) var(--apple-pill-tint, 22%), var(--bg));
+  }
+  /* Accent-colored content turns white on the accent selection, as in a selected macOS table row. */
+  .commit-row.selected .ref-pill[data-current='true'] {
+    background: var(--button-foreground);
+    color: var(--accent-text);
+  }
   .commit-row.selected .ref-more {
     color: var(--button-foreground);
     background: color-mix(in srgb, var(--button-foreground) 24%, transparent);
     border-color: transparent;
   }
-  .commit-row.selected .ref-pill svg,
-  .commit-row.selected .ref-pill.tag-ref svg {
-    color: var(--button-foreground);
+  /* The connector's refs-column half turns white like its canvas half (HistoryGraph draws that one). */
+  .commit-row.selected.connect .commit-refs::after {
+    background: var(--button-foreground);
+    opacity: 0.9;
   }
   .commit-row.selected .graph-action-button {
     color: var(--button-foreground);
@@ -696,7 +704,8 @@ html[data-design='apple'] {
   /* ---- Controls: pill buttons, SF fields, system-style key caps ---- */
   /* macOS 26 bordered buttons: capsules with regular-weight 13px labels. */
   .primary-button,
-  .secondary-button {
+  .secondary-button,
+  .danger-button {
     min-height: 28px;
     padding: 0 14px;
     border: 0;
@@ -1520,9 +1529,11 @@ html[data-design='apple'] {
     font-size: 11.5px;
     font-weight: 600;
   }
-  .ref-pill:not([data-current='true'], .remote-ref, .tag-ref, .stash-ref) {
-    background: color-mix(in srgb, var(--branch-color, var(--text)) 20%, transparent);
-    color: color-mix(in srgb, var(--branch-color, var(--secondary)) 62%, var(--text));
+  /* Every ref kind is one tinted capsule: branches and remotes in their lane color, tags and stashes neutral. */
+  .ref-pill:not([data-current='true']),
+  .commit-refs .ref-pill.remote-ref:hover {
+    background: color-mix(in srgb, var(--branch-color, var(--text)) var(--apple-pill-tint, 22%), transparent);
+    color: var(--text);
   }
   .ref-pill[data-current='true'] {
     background: var(--accent);

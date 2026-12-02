@@ -1,7 +1,7 @@
 /* ==========================================================================
    Buttons. One shared control shape; variants only change color.
    ========================================================================== */
-:where(.primary-button, .secondary-button, .repository-toolbar button) {
+:where(.primary-button, .secondary-button, .danger-button, .repository-toolbar button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -35,6 +35,18 @@
 .secondary-button {
   background: var(--raised);
   color: var(--text);
+}
+.danger-button,
+.danger-button:hover:not(:disabled) {
+  background: var(--red);
+  border-color: var(--red);
+  /* --red is tuned to read on --bg, so --bg reads on it in every theme (white on a light-red fill would not). */
+  color: var(--bg);
+  font-weight: 600;
+}
+.danger-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--red) 88%, var(--text));
 }
 .compact {
   min-height: var(--h-compact);

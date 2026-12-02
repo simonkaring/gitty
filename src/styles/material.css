@@ -301,7 +301,7 @@ html[data-design='material'] {
   }
 
   /* ---- Buttons -------------------------------------------------------- */
-  & :where(.primary-button, .secondary-button) {
+  & :where(.primary-button, .secondary-button, .danger-button) {
     min-height: 40px;
     padding: 0 24px;
     border-radius: 999px;
@@ -313,7 +313,7 @@ html[data-design='material'] {
       box-shadow var(--dur-fast) linear,
       border-radius var(--dur-med) var(--m-decel);
   }
-  & :where(.primary-button, .secondary-button):active:not(:disabled) {
+  & :where(.primary-button, .secondary-button, .danger-button):active:not(:disabled) {
     border-radius: 12px;
   }
   & .compact,
