@@ -1,10 +1,11 @@
 // Generates the repositories used by the backend and app benchmarks.
 //
-//   node scripts/bench/fixtures.mjs [--dir <path>] [--real] [--force]
+//   node scripts/bench/fixtures.mjs [--dir <path>] [--real] [--linux] [--force]
 //
 // Synthetic repositories are written with `git fast-import`, so they are
 // deterministic and need no network. `--real` also clones git/git (about
-// 80,000 commits and 900 tags; roughly 300 MB of network and disk).
+// 80,000 commits and 900 tags; roughly 300 MB of network and disk) and
+// `--linux` clones torvalds/linux (about 1.5 million commits; roughly 6 GB).
 // Every fixture's `origin` points back at the repository itself and fetches
 // only its default branch, so an app's automatic fetch completes locally and
 // changes nothing while a benchmark is watching the window.
@@ -123,19 +124,34 @@ await synthetic('wide-status', { commits: 1_000, files: 500, initialFiles: 20_00
   }
 });
 
-if (args.real) {
-  const dir = join(root, 'git-git');
-  if (existsSync(dir) && !args.force) console.log('= git-git (exists)');
+await synthetic('large-diff', { commits: 10, files: 20 }, async dir => {
+  // One 20,000-line file, committed, then every other line edited in the working tree.
+  const lines = Array.from({ length: 20_000 }, (_, n) => `line ${n}: the quick brown fox jumps over the lazy dog`);
+  await writeFile(join(dir, 'big.txt'), `${lines.join('\n')}\n`);
+  git(dir, 'add', 'big.txt');
+  git(dir, 'commit', '--quiet', '-m', 'Add big file');
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');
+  await writeFile(join(dir, 'big.txt'), `${lines.map((line, n) => n % 2 ? `${line} (edited)` : line).join('\n')}\n`);
+});
+
+/** Clones a public repository and points its origin at itself, as for the synthetic fixtures. */
+async function real(name, url) {
+  const dir = join(root, name);
+  if (existsSync(dir) && !args.force) console.log(`= ${name} (exists)`);
   else {
     await rm(dir, { recursive: true, force: true });
-    console.log('Cloning https://github.com/git/git.git …');
-    execFileSync('git', ['clone', '--quiet', 'https://github.com/git/git.git', dir], { stdio: 'inherit' });
+    console.log(`Cloning ${url} …`);
+    execFileSync('git', ['clone', '--quiet', url, dir], { stdio: 'inherit' });
   }
-  // Point origin at the clone itself, as for the synthetic fixtures.
   const branch = git(dir, 'symbolic-ref', '--short', 'HEAD');
   git(dir, 'remote', 'set-url', 'origin', pathToFileURL(dir).href);
   git(dir, 'config', 'remote.origin.fetch', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
   git(dir, 'config', 'gc.auto', '0');
-  console.log(`+ git-git: ${git(dir, 'rev-list', '--count', '--all')} commits, ${git(dir, 'for-each-ref').split('\n').length} refs`);
+  console.log(`+ ${name}: ${git(dir, 'rev-list', '--count', '--all')} commits, ${git(dir, 'for-each-ref').split('\n').length} refs`);
 }
+
+// git/git: about 80,000 commits and 900 tags; roughly 300 MB.
+if (args.real) await real('git-git', 'https://github.com/git/git.git');
+// torvalds/linux: about 1.5 million commits; roughly 6 GB. On Windows, a few case-colliding paths show as changed.
+if (args.linux) await real('linux', 'https://github.com/torvalds/linux.git');
 console.log(`Fixtures in ${root}`);

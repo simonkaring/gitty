@@ -1,5 +1,25 @@
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+/** CDP endpoint of a WebView2 started with WEBVIEW2_USER_DATA_FOLDER=profile and --remote-debugging-port=0. */
+export async function webviewEndpoint(profile, child, deadline) {
+  const files = [join(profile, 'EBWebView', 'DevToolsActivePort'), join(profile, 'DevToolsActivePort')];
+  while (performance.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error('Gitty exited before its WebView was available.');
+    for (const file of files) {
+      // EBUSY: WebView2 still has the file open while writing it; retry on the next poll.
+      const text = await readFile(file, 'utf8').catch(error => { if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error; });
+      const [port, path] = text?.trim().split(/\r?\n/) ?? [];
+      if (/^\d{1,5}$/.test(port ?? '') && Number(port) > 0 && Number(port) <= 65535 && /^\/devtools\/browser\/[\w-]+$/.test(path ?? '')) {
+        return `ws://127.0.0.1:${port}${path}`;
+      }
+    }
+    await delay(25);
+  }
+  throw new Error('Timed out waiting for a loopback WebView2 endpoint in the fresh profile.');
+}
 
 /** Default working directory for fixtures, probe builds and results. */
 export function benchDir() {

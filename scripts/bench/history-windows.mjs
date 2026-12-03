@@ -5,7 +5,7 @@ import { arch, cpus, release, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
-import { benchDir, median, ms, parseArgs, table } from './common.mjs';
+import { benchDir, median, ms, parseArgs, table, webviewEndpoint } from './common.mjs';
 
 const graphSelector = '[role=listbox][aria-label="Commit history"]';
 const repoName = 'large-history';
@@ -29,23 +29,6 @@ function graphState(selector) {
     lastId: rows.at(-1).id,
     rendered: rows.length,
   };
-}
-
-async function webviewEndpoint(profile, child, deadline) {
-  const files = [join(profile, 'EBWebView', 'DevToolsActivePort'), join(profile, 'DevToolsActivePort')];
-  while (performance.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error('Gitty exited before its WebView was available.');
-    for (const file of files) {
-      // EBUSY: WebView2 still has the file open while writing it; retry on the next poll.
-      const text = await readFile(file, 'utf8').catch(error => { if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error; });
-      const [port, path] = text?.trim().split(/\r?\n/) ?? [];
-      if (/^\d{1,5}$/.test(port ?? '') && Number(port) > 0 && Number(port) <= 65535 && /^\/devtools\/browser\/[\w-]+$/.test(path ?? '')) {
-        return `ws://127.0.0.1:${port}${path}`;
-      }
-    }
-    await delay(25);
-  }
-  throw new Error('Timed out waiting for a loopback WebView2 endpoint in the fresh profile.');
 }
 
 const gitEnvironment = {

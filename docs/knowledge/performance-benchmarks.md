@@ -30,6 +30,8 @@ sources:
     resource: ../../src-tauri/tauri.bench.conf.json
   - id: windows-history-test
     resource: ../../src/components/HistoryGraph.ui.test.tsx
+  - id: clients
+    resource: ../../scripts/bench/clients-windows.mjs
   - id: experiments
     resource: ../performance-experiments.md
 ---
@@ -99,7 +101,34 @@ MiB. GitCraft's process tree had no WebView children; Gitty's included WebView2.
 Visual settling was unavailable because another window partly covered the apps.
 Competitors used the user's profiles and restored tabs.[^windows][^windows-probe]
 
-The same day, on the same VM and linux clone, `bench:backend` (3 iterations)
+`npm run bench:clients:windows` reads each client's own UI over a loopback-only
+debug port and times history rows, an external ref update, a 10,000-entry change
+count, a 20,000-line diff and commit search from launch, after the toolbar names
+the repository under test. On 2026-12-03 (same VM, fresh linux clone without a
+commit-graph) medians of three runs for Gitty, GitKraken 12.7.0 and GitHub
+Desktop 3.7.1 were: history on `large-history` 1.61 / 5.62 / 0.79 s and on linux
+13.77 / 17.76 / 0.90 s (GitHub Desktop renders a paged list, no graph); external
+commit 0.97 / 0.87 s, GitHub Desktop not within 60 s and not within 20 s after
+`focus-windows.ps1` confirmed real focus (3/3); change count 2.42 / 5.49 /
+0.98 s; diff 1.76 / 6.48 / 1.06 s; search 500 commits back on `large-history`
+1.49 / 2.04 s. On linux, GitKraken found it in 4.15 s; Gitty's search ended
+with "Search couldn't finish: Non-UTF-8 Git paths or metadata cannot be
+represented by the JSON contract" in all runs (old kernel commits; GitKraken
+only searches commits it has loaded, so its deep searches return 0 results).
+GitHub Desktop has no commit search. Diff scroll p95 frame gaps were 31 ms for
+every app: the VM display's cadence, not a difference. Installed size: Gitty 45
+MiB (executable plus bundled GCM; WebView2 is part of Windows), GitKraken 1,281,
+GitHub Desktop 688, GitCraft 27 MiB. A 30-minute soak with all four apps on linux
+at once measured private memory at 2 → 30 min of 640 → 652, 1,543 → 1,529, 660 →
+672 and 321 → 326 MiB (GitCraft: 1,501 MiB at 1 min while loading) and CPU at
+5 min of 0.0, 0.3, 0.0 and 0.0%. The 1-minute CPU sample predates the fix that
+counts only processes alive in both snapshots and is not used. Screen-based
+settling for GitCraft failed: every capture was rejected as obstructed even with
+OpenChamber minimized (an elevated Task Manager stayed open); a `PrintWindow`
+snapshot showed GitCraft's linux history at 150 s. GitHub Desktop's first
+CDP connection after a cold start timed out in three warm-up launches.[^clients]
+
+On 2026-12-02, on the same VM and that day's linux clone, `bench:backend` (3 iterations)
 measured median tab open 2.15 s, status 458 ms (raw Git 240 ms), first history
 page 1.35 s (raw Git first 200: 1.20 s), 5,000 history rows 2.48 s, commit detail
 67 ms and search 1.50 s. `bench:history:windows --repo <linux> --runs 2`
@@ -165,3 +194,4 @@ Related: [working changes at scale](working-changes-at-scale.md) and
 [^windows-history-build]: Release configuration with a distinct binary and app identifier.
 [^windows-history-test]: Pending history rows and the canvas layout row count.
 [^experiments]: Large-diff workloads, comparisons, checks and decisions.
+[^clients]: Per-app UI checks, repository guard, focus fallback, soak sampling and installed size.
