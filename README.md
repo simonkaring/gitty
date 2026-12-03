@@ -41,16 +41,23 @@ Full details: [features](docs/features.md) · [terminal UI and CLI](docs/tui-and
 
 ### Compared with other Git clients (Windows)
 
-| | Gitty | GitCraft 0.4.1 | GitKraken 12.7 | GitHub Desktop 3.7 |
+| | Gitty | GitKraken 12.7 | GitHub Desktop 3.7 | GitCraft 0.4.1 |
 | --- | --- | --- | --- | --- |
-| First window | 73–79 ms | 67–85 ms | 1.12–1.15 s | 544–572 ms |
-| Memory, 2k-commit repo | 150 MiB | 312 MiB | 1,711 MiB | 664 MiB |
-| Memory, 100k-commit repo | 208 MiB | 323 MiB | 1,928 MiB | 666 MiB |
-| CPU at idle, 100k-commit repo | 0.2% | 0.0% | 115% | 0.0% |
-| Linux kernel: history shown 40 s after launch | yes | no, still loading | yes | no graph |
-| Linux kernel: memory 40 s after launch | 400 MiB | 3,706 MiB | 2,032 MiB | 675 MiB |
+| History on screen, 100k-commit repo | 1.61 s | 5.62 s | 0.79 s¹ | – |
+| History on screen, Linux kernel | 13.8 s | 17.8 s | 0.90 s¹ | shown by 150 s |
+| Commit made outside the app appears | 0.97 s | 0.87 s | not within 60 s² | – |
+| 10,000 changed files listed | 2.42 s | 5.49 s | 0.98 s | – |
+| 20,000-line diff on screen | 1.76 s | 6.48 s | 1.06 s | – |
+| Find a commit 500 back, 100k-commit repo | 1.49 s | 2.04 s | no commit search | – |
+| Find a commit 500 back, Linux kernel | fails³ | 4.15 s | no commit search | – |
+| First window | 73–79 ms | 1.12–1.15 s | 544–572 ms | 67–85 ms |
+| Memory after 30 min, Linux kernel | 652 MiB | 1,529 MiB | 672 MiB | 326 MiB |
+| CPU 5 min after launch, Linux kernel | 0.0% | 0.3% | 0.0% | 0.0% |
+| Installed size | 45 MiB | 1,281 MiB | 688 MiB | 27 MiB |
 
-Medians of 3 runs, except the Linux kernel rows (one run). Windows 11 VM (AMD EPYC 9V74, 8 cores, 64 GB), Git 2.56, 2026-12-02. "First window" is when the window appears, not when history is ready, and idle CPU was sampled 8–18 s after launch. Memory is private bytes of the app and its child processes, including Gitty's WebView2. The Linux kernel repo is torvalds/linux (1.5 million commits).
+Times are from launch, medians of 3 runs, read from each app's own interface. GitCraft draws its interface natively, so its timings can't be read that way (–). Memory and CPU come from a 30-minute run with all four apps open on the Linux kernel at once; none grew while idle. Windows 11 VM (AMD EPYC 9V74, 8 cores, 64 GB), Git 2.56, 2026-12-03. The Linux kernel repo is torvalds/linux (1.5 million commits).
+
+¹ A plain commit list without a graph. ² Nor 20 s after the window got focus. ³ Gitty bug: search stops at old kernel commits whose metadata isn't UTF-8.
 
 ### Gitty on each OS
 
