@@ -123,10 +123,33 @@ at once measured private memory at 2 → 30 min of 640 → 652, 1,543 → 1,529,
 672 and 321 → 326 MiB (GitCraft: 1,501 MiB at 1 min while loading) and CPU at
 5 min of 0.0, 0.3, 0.0 and 0.0%. The 1-minute CPU sample predates the fix that
 counts only processes alive in both snapshots and is not used. Screen-based
-settling for GitCraft failed: every capture was rejected as obstructed even with
-OpenChamber minimized (an elevated Task Manager stayed open); a `PrintWindow`
-snapshot showed GitCraft's linux history at 150 s. GitHub Desktop's first
+settling for GitCraft failed: the Windows session was disconnected (`query user`
+showed `Disc`), so nothing was on screen to capture. GitHub Desktop's first
 CDP connection after a cold start timed out in three warm-up launches.[^clients]
+
+Between 2026-12-03 and 2026-12-08 the same runner, extended with pseudo-console and
+OCR drivers, measured the terminal clients and GitCraft (medians of three runs).
+Gitty's TUI / gitui 0.28.1: history 1.45 / 0.15 s on `large-history` and 13.2 /
+0.20 s on linux (gitui streams HEAD's log); change list 2.17 / 0.63 s (gitui shows
+no total, so its first listed file was timed); diff 1.49 / 0.15 s; search 500 back
+on `large-history` 2.03 / 9.98 s; on linux the TUI shows the same non-UTF-8 search
+error as the desktop app, and gitui had not found it after 2 min. The TUI does not
+watch the repository: an external commit showed 1.4 s after pressing `r` (its
+header's `↑1`), gitui showed it in 1.99 s. A 30-minute soak on linux held 499 and
+82 MiB at 0.0–0.8% and 1.5–2.6% CPU; executables are 8 and 9 MiB. Rerun search
+for the desktop apps with the shared first-words query: Gitty 1.36 s, GitKraken
+1.89 s on `large-history`, GitKraken 4.38 s on linux.
+
+GitCraft (natively drawn) only updates its window while the session is displayed:
+with the session disconnected its window stayed on "No commits yet" while it used
+~14 cores. It was measured with the session moved to the VM console (`tscon`) at
+1920×1080; real clicks were blocked while an elevated window was in front
+(integrity level), and `PrintWindow` returned stale frames for its GPU window, so
+`window-ocr.ps1` copies the screen when the window is on top. Results: change list
+2.19 s, diff 7.17 s. Its history was on screen but not timed: it opened about 280
+commits below the newest on linux (the check then only knew the newest 80
+subjects; now 1,000), and 300 graph lanes cut `large-history` messages to one word.
+Refresh and search depend on that check and were not measured.[^clients]
 
 On 2026-12-02, on the same VM and that day's linux clone, `bench:backend` (3 iterations)
 measured median tab open 2.15 s, status 458 ms (raw Git 240 ms), first history
