@@ -200,6 +200,78 @@ credentials); across both repositories, median captured Git time fell 35.1 →
 first page regressed 716 → 1578 ms while its raw Git floor also rose to 1558 ms,
 so long-walk wall times do not isolate launch overhead.[^backend][^harness][^process]
 
+On 2026-12-13 an Apple M1 Pro (macOS 27.2.1, Git 2.54, Node 26.15, HEAD
+`b1bc647`) ran `bench:fixtures` without clones, `bench:backend` (5 iterations,
+3 for 5,000 rows and search) and `scripts/bench-graph.mjs` (9 runs). Medians on
+`small` / `large-history` / `wide-status`: `open` 25 / 40 / 24 ms,
+`tabOpenTotal` 118 / 779 / 652 ms, `snapshotRefresh` 78 / 289 / 623 ms,
+`status` 44 / 214 / 627 ms, `historyFirstPage` 35 / 503 / 29 ms,
+`history5000` 110 / 700 / 63 ms, `commitDetail` 10 / 10 / 11 ms, `search`
+33 / 547 / 19 ms, `rawGitFirst200` 20 / 492 / 16 ms. Graph layout:
+`linear-100k` 22.3 ms, `fixture-100k-300open` 22.1 ms, `braided-50k-w16/64/256`
+14.1–14.6 ms, `fixture-2k-small` 0.35 ms, paged 10,000 rows 6.4 and 7.3 ms. This
+run has no Linux kernel or git/git clone and no app-level measurement; the
+`bench:graph` baseline and candidate were the same unmodified file, so its printed
+deltas are noise, including the 31.8% line on `buildEdgeIndex braided-50k-w64`
+(0.82 → 1.08 ms). The numbers are not comparable with the 2026-11-03 macOS run
+below: both used this machine's class of hardware, but the binary and Git setup
+differ. The summary table lives in [the README](../../README.md#benchmarks).[^backend][^fixtures][^development]
+
+On the same machine and date, `npm run bench:apps --runs 3` compared Gitty 0.1.0
+(isolated copy, empty WebKit storage) with GitKraken 12.7.1 (user profile) on
+`small`, `large-history` and `wide-status`, one warm-up each. Gitty / GitKraken
+medians: first window 350 / 4.17 s, 350 / 4.76 s, 348 / 4.31 s; window stops
+changing (pixel-based) 787 / 4.62 s, 1.48 / 5.04 s, 1.21 / 4.57 s; CPU time to
+settle 1.80 / 11.40 s, 4.40 / 13.64 s, 4.89 / 14.50 s; loaded memory 155 / 1,017,
+222 / 1,277, 157 / 1,087 MB; memory after 30 s idle 152 / 792, 219 / 810,
+154 / 739 MB; idle CPU 1.6 / 5.5%, 1.8 / 9.6%, 1.6 / 7.4%; processes 7 / 12,
+7 / 11, 6 / 11. No run timed out or failed capture. Two GitKraken runs reported
+no visible change after the window appeared, so their settling time equals the
+window time; visual completion cannot separate a finished graph from a loading
+state. Memory is the sampled process-family sum, which can double-count shared
+pages. This is macOS only, and Gitty's launch path here is the /Applications
+bundle, not a desktop build from this checkout.[^apps][^probe]
+
+On 2026-12-14 the same machine ran `bench:fixtures --linux` (a `torvalds/linux`
+clone, 1,510,575 commits, 962 refs, 6 GB), then `git commit-graph write
+--reachable`, `bench:backend --repos <linux>` (5 iterations) and
+`bench:apps --repos <linux> --apps gitty --runs 3`. Medians with the
+commit-graph: `open` 53 ms, `tabOpenTotal` 1.71 s, `snapshotRefresh` 566 ms,
+`status` 450 ms (raw Git 344 ms), `historyFirstPage` 1.16 s (raw Git first
+200: 1.13 s), `history5000` 1.59 s, `commitDetail` 18 ms, `search` 1.24 s.
+App: first window 344 ms, window stops changing (pixel-based) 3.18 s, CPU time
+to settle 8.29 s, loaded memory 442 MB, 438 MB after 30 s idle, idle CPU 1.7%,
+7 processes. Before the commit-graph, one `bench:backend` run measured
+`tabOpenTotal` 10.91 s and `search` 10.36 s, while raw Git first 200 alone
+took 10.12 s: on this clone the graph file, not Gitty, set that floor. These
+rows answer the macOS column of the README's OS table; they are not a port of
+the Windows VM method, which used a different clone, app version and window
+readiness check.[^backend][^apps][^fixtures]
+
+The README also lists third-party numbers for the Linux kernel, collected rather
+than measured here on 2026-12-14: GitKraken Desktop 11.5 opens the repo in 1.7 s
+(9.9 s in 11.4, GitKraken's own blog, 2025-10); Git Revenge reports 415 ms to
+the first 100 graph rows and 16.2 s to load and lay out all history on a
+Windows i9, with 1,503,174 commits and a commit-graph (its author's post,
+2026-11); the gitui README's RustBerlin talk table reports reading the whole
+history in 24 s (gitui, 170 MB), 57 s (lazygit, 2.6 GB) and 4 min 20 s (tig,
+1.3 GB) on a clone of over 900k commits. These differ in clone, OS, app version
+and what "loaded" means, so they are not a ranking and are not comparable with
+Gitty's rows. Do not restate them without their source and that limit.[^backend][^apps]
+
+GitButler and GitCraft have no published Linux kernel timings and appear as
+"not measured" in that table; GitCraft keeps its 326 MiB Windows figure for
+30 minutes after launch. GitButler's
+`crates/but/tests/performance` harness times `but status`, `but worktree new`
+and TUI startup on synthetic changes (one 400 MiB binary, 240 edited files, a
+fragmented object database), not a 1.5-million-commit repository. GitCraft has
+only the Windows figures measured here. gitoxide is plumbing, and its Linux
+kernel numbers cover clone, walk and checkout, not a client window: 43 s full
+clone on an M1 Pro against 115 s for `git` (discussion #579, 2022-11), a
+1,002,691-commit walk in 5.69 s uncached against 8.87 s for libgit2 (discussion
+#74, 2021-04), and a v5.16 checkout in 874 ms on tmpfs with 10 cores
+(discussion #349, 2022-03).
+
 Related: [working changes at scale](working-changes-at-scale.md) and
 [verification scope](demo-and-native-verification.md).
 
