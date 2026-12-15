@@ -220,6 +220,7 @@ impl Walk {
 pub struct Repository {
     pub(crate) opening_state: Mutex<Option<RepositoryState>>,
     pub session: RepositorySession,
+    native_ids: Option<[DirectoryId; 3]>,
     pub(crate) history: Mutex<History>,
     /// Cancel flag of the one in-flight search, if any. Held only to swap the flag,
     /// never across a Git subprocess.
@@ -260,6 +261,65 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     tmp.persist(path).map_err(|e| Error::from(e.error))?;
     Ok(())
 }
+
+type DirectoryId = (u64, u64);
+
+#[cfg(unix)]
+fn directory_id(path: &str) -> Option<DirectoryId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    meta.is_dir().then(|| (meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn directory_id(path: &str) -> Option<DirectoryId> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_FLAG_BACKUP_SEMANTICS,
+    };
+    let dir = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    // SAFETY: the structure contains only integer fields and FILETIMEs.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: dir owns the live handle and info is writable for the call.
+    if unsafe { GetFileInformationByHandle(dir.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
+    {
+        return None;
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    (index != 0).then_some((info.dwVolumeSerialNumber.into(), index))
+}
+
+fn native_ids(session: &RepositorySession) -> Option<[DirectoryId; 3]> {
+    if !matches!(session.location, RepositoryLocation::Native { .. }) {
+        return None;
+    }
+    Some([
+        directory_id(&session.root)?,
+        directory_id(&session.git_dir)?,
+        directory_id(&session.common_dir)?,
+    ])
+}
+
+fn stale_repository() -> Error {
+    Error::new(
+        "staleOperation",
+        "Repository identity changed or could not be verified; reopen the repository before writing.",
+    )
+}
+
+const DISCOVERY: &[&str] = &[
+    "rev-parse",
+    "--path-format=absolute",
+    "--is-bare-repository",
+    "--absolute-git-dir",
+    "--git-common-dir",
+];
 
 struct NativeMutationLock(File);
 
@@ -359,17 +419,8 @@ impl Service {
             ));
         }
         // These fixed outputs share one discovery launch, especially important on WSL.
-        let discovery = string(
-            &location,
-            &[
-                "rev-parse",
-                "--is-bare-repository",
-                "--absolute-git-dir",
-                "--path-format=absolute",
-                "--git-common-dir",
-            ],
-        )?;
-        let fields: Vec<_> = discovery.lines().collect();
+        let discovery = string(&location, DISCOVERY)?;
+        let fields: Vec<_> = discovery.split('\n').collect();
         if !matches!(fields.first(), Some(&"true" | &"false")) {
             return Err(Error::new(
                 "gitParse",
@@ -435,6 +486,7 @@ impl Service {
         };
         let repo = Repository {
             opening_state: Mutex::new(None),
+            native_ids: native_ids(&session),
             session,
             history: Mutex::new(History::default()),
             search: Mutex::new(None),
@@ -565,6 +617,7 @@ impl Service {
         let RepositoryLocation::Native { .. } = repo.session.location else {
             return Ok(None);
         };
+        repo.check_native_ids()?;
         lock_native_common_dir(Path::new(&repo.session.common_dir)).map(Some)
     }
     /// Serializes a write against every Gitty session for the same repository.
@@ -597,6 +650,8 @@ impl Service {
         let repo = self.repo(handle)?;
         let key = format!("{:p}\0{}", self, Self::repository_key(&repo));
         if MutationScope::contains(&key) {
+            repo.verify_mutation_target()?;
+            self.repo(handle)?;
             return process::without_read_deadline(|| f(&repo));
         }
         let mutation = self.mutation_lock(&repo)?;
@@ -605,6 +660,7 @@ impl Service {
         // Cross-process coordination is local-native only. External Git remains
         // an independent actor protected by Git's own index/ref locks.
         let _process_guard = Self::process_mutation_lock(&repo)?;
+        repo.verify_mutation_target()?;
         self.repo(handle)?;
         let _scope = MutationScope::enter(key);
         if std::env::var_os("GITTY_TRACE_PROCESS").is_some() {
@@ -791,6 +847,43 @@ fn search_superseded() -> Error {
     Error::new("cancelled", "Search superseded")
 }
 impl Repository {
+    fn check_native_ids(&self) -> Result<()> {
+        if self.native_ids.is_none() || self.native_ids != native_ids(&self.session) {
+            return Err(stale_repository());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_mutation_target(&self) -> Result<()> {
+        let s = &self.session;
+        if !matches!(s.location, RepositoryLocation::Native { .. }) {
+            return Ok(());
+        }
+        self.check_native_ids()?;
+        let mut command = DISCOVERY.to_vec();
+        let mut expected = vec![
+            if s.bare { "true" } else { "false" },
+            &s.git_dir,
+            &s.common_dir,
+        ];
+        if !s.bare {
+            command.push("--show-toplevel");
+            expected.push(&s.root);
+        }
+        let probe = |args: &[&str]| string(&s.location, args).map_err(|_| stale_repository());
+        // A newline in a path makes Git's combined response ambiguous.
+        if expected.iter().any(|field| field.contains('\n')) {
+            for (option, value) in command[2..].iter().zip(expected) {
+                if probe(&["rev-parse", "--path-format=absolute", option])? != value {
+                    return Err(stale_repository());
+                }
+            }
+        } else if probe(&command)? != expected.join("\n") {
+            return Err(stale_repository());
+        }
+        self.check_native_ids()
+    }
+
     /// Unregistered read-only view for reviewing a sibling worktree's status.
     pub(crate) fn worktree_view(&self, root: &str) -> Self {
         let mut session = self.session.clone();
@@ -802,6 +895,7 @@ impl Repository {
             | RepositoryLocation::Ssh { path, .. } => *path = root.into(),
         }
         Self {
+            native_ids: None,
             session,
             opening_state: Mutex::new(None),
             history: Mutex::new(History::default()),
@@ -1474,17 +1568,16 @@ impl Repository {
         .with_cancel(cancel.clone());
         let mut ids = Vec::new();
         while let Some(raw) = stream.next()? {
-            let record = process::text(raw)?;
-            let record = record.trim_start_matches('\n');
-            if record.is_empty() {
+            let Some(start) = raw.iter().position(|&byte| byte != b'\n') else {
                 continue;
-            }
-            let mut fields = record.splitn(4, '\n');
+            };
+            let mut fields = raw[start..].splitn(4, |&byte| byte == b'\n');
             let id = fields.next().unwrap();
-            if !matches!(id.len(), 40 | 64) || !id.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+            if !matches!(id.len(), 40 | 64) || !id.iter().all(u8::is_ascii_hexdigit) {
                 return Err(Error::new("gitParse", "Malformed search commit ID"));
             }
-            let mut field = || -> Result<&str> {
+            let id = process::text_ref(id)?;
+            let mut field = || -> Result<&[u8]> {
                 fields
                     .next()
                     .ok_or_else(|| Error::new("gitParse", "Incomplete search record"))
@@ -1498,11 +1591,17 @@ impl Repository {
                     hook();
                 }
             });
+            // Undeclared legacy encodings can survive Git's log formatting.
+            let matches_text = |bytes: &[u8]| {
+                String::from_utf8_lossy(bytes)
+                    .to_lowercase()
+                    .contains(&needle)
+            };
             if needle.is_empty()
                 || id.starts_with(&needle)
-                || author.to_lowercase().contains(&needle)
-                || email.to_lowercase().contains(&needle)
-                || message.to_lowercase().contains(&needle)
+                || matches_text(author)
+                || matches_text(email)
+                || matches_text(message)
                 || ref_matches.contains(id)
             {
                 ids.push(id.to_string());
@@ -1612,6 +1711,21 @@ mod mutation_lock_tests {
         std::fs::write(directory.path().join("release"), b"release").unwrap();
         assert!(child.wait().unwrap().success());
         second.try_lock().unwrap();
+    }
+
+    #[test]
+    fn nested_write_rechecks_target_after_review() {
+        let root = crate::tests::init();
+        let data = tempfile::tempdir().unwrap();
+        let mut service = Service::new(data.path().into());
+        let handle = crate::tests::open(&mut service, root.path()).session.handle;
+        let error = service
+            .mutate_reviewed(&handle, |_| {
+                crate::tests::git(root.path(), &["config", "core.bare", "true"]);
+                service.mutate::<()>(&handle, |_| panic!("nested write reached a changed target"))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "staleOperation");
     }
 
     #[test]

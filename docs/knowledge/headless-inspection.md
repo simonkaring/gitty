@@ -39,7 +39,8 @@ guarded JSON requests, doctor/capability discovery, and a version-1
 line-delimited stdio API with structured errors and bounded concurrent dispatch.
 Requests deserialize once into the DTOs behind the published schemas, including
 nested unknown-field rejection; an explicit `null` for an optional field means
-omitted, and malformed params fail with one `invalidRequest` error. Requests are strict UTF-8 and capped at 1 MiB. With
+omitted, and malformed params fail with one `invalidRequest` error.[^dto]
+Requests are strict UTF-8 and capped at 1 MiB. With
 explicit `--accounts-file`, stdio supports provider token/device-OAuth and
 account-backed operations; token input is JSON-only, OAuth does not open its
 verification URL, and account access is disabled by default. SSH discovery uses
@@ -51,7 +52,7 @@ The CLI uses the standalone `gitty-core` and does not build the Tauri host.
 Versioned events, clone progress, and opt-in prompt transport are supported;
 dialogs and OS shell actions remain host-only. See the
 [command matrix](agent-command-matrix.md)
-for every registered desktop operation and its current headless disposition.
+for every registered desktop operation and its current headless disposition.[^matrix]
 
 `gitty-cli tui` is a separate interactive frontend over the same engine, not
 a stdio client. It browses one active native-local repository at a time,
@@ -64,6 +65,10 @@ changing the one-shot or stdio contracts. TUI-local `tui.json` stores theme,
 recent roots, profiles, and worktree-root profile assignments separately from
 the desktop. The old theme-only file still loads; unreadable settings are
 not overwritten and changes apply only in memory in that case.[^tui][^tui-theme][^tui-settings]
+
+[TUI blame](../../crates/gitty-core/src/blame.rs) tolerates undecodable metadata
+for display, keeping source text and attribution headers strict. Enter navigates
+by the attributed commit ID, never by display text.[^tui][^tui-and-cli]
 
 `npm run test:e2e` runs the rendered React workspace against a disposable real
 Git fixture through a dev-only authenticated Vite bridge and CLI child process.
@@ -83,6 +88,9 @@ See [verification boundaries](demo-and-native-verification.md).[^cli][^cli-tests
 [^cli]: CLI commands, protocol methods and lifecycle.
 [^cli-tests]: Bounded queue discard after EOF and response correlation.
 [^tui]: Terminal entry point, worker, navigation, and test-backend checks.
+[^dto]: Shared request and response types.
+[^matrix]: Desktop command dispositions by host.
+[^tui-and-cli]: Blame controls and preview limits.
 [^tui-theme]: Theme palettes and 256-colour fallback.
 [^tui-settings]: Settings migration, profile assignments and round-trip tests.
 [^service]: Repository session ownership and history cursors.

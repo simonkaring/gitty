@@ -301,6 +301,7 @@ impl Repository {
             "--changed-paths",
             "--split",
         ]);
+        self.verify_mutation_target()?;
         let command = process::git_mutation_command(&self.session.location, &values)?;
         let output = process::logged(&values, &[], || run_write(command, cancel))?;
         if !output.success {
@@ -429,6 +430,37 @@ mod tests {
         service.close(&main.session.handle).unwrap();
         assert!(job.cancel.cancelled.load(Ordering::Acquire));
         drop(job);
+        assert!(service.commit_graph_jobs.lock().unwrap().running.is_empty());
+    }
+
+    #[test]
+    fn commit_graph_rejects_replaced_native_repository() {
+        let directory = init();
+        let path = directory.path();
+        std::fs::write(path.join("file"), "initial").unwrap();
+        commit(path, "initial");
+        let data = tempfile::tempdir().unwrap();
+        let mut service = Service::new(data.path().into());
+        let state = open(&mut service, path);
+
+        let original = data.path().join("original.git");
+        std::fs::rename(path.join(".git"), &original).unwrap();
+        git(path, &["init", "-b", "main"]);
+        git(path, &["config", "user.name", "Test Author"]);
+        git(path, &["config", "user.email", "test@example.com"]);
+        commit(path, "replacement");
+
+        assert_eq!(
+            service
+                .write_commit_graph(&state.session.handle)
+                .unwrap_err()
+                .code,
+            "staleOperation"
+        );
+        for git_dir in [path.join(".git"), original] {
+            assert!(!git_dir.join("objects/info/commit-graphs").exists());
+            assert!(!git_dir.join("objects/info/commit-graph").exists());
+        }
         assert!(service.commit_graph_jobs.lock().unwrap().running.is_empty());
     }
 

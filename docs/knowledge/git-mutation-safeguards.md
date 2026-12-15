@@ -75,6 +75,18 @@ coordination, and neither lock serializes external Git. The native guard
 unlocks explicitly when the write ends, even if a concurrent fork briefly
 holds a copy of its descriptor.[^writes][^locking]
 
+Live native sessions record filesystem identities for the root, Git directory
+and common directory at open. Ordinary writes check those IDs before creating
+the advisory lock, then verify Git discovery and directory IDs under the lock.
+Nested writes recheck the target. An unverifiable or changed target fails with
+`staleOperation`: reopen and review again. This is a preflight, not a guarantee
+against an external rename after verification. The IDs are session-local and
+do not travel in a portable review.[^locking][^contract]
+
+Background fetch checks the native target before remote selection and again
+before the fetch. It does not hold the ordinary write lock across the network.
+WSL and SSH do not use local filesystem IDs.[^remote-writes][^locking]
+
 Explicit [history acceleration](history-acceleration.md) writes only object-store
 commit-graph metadata, so it uses an independent common-directory job guard rather
 than the ref/index/worktree mutation lock. Git's commit-graph lock protects external

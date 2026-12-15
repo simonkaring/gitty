@@ -64,7 +64,9 @@ staging the file. Resolve every file, then separately review continuation.
 jumps to its commit in history. Commit-file blame uses that exact revision;
 working-file blame uses current regular-file content and marks uncommitted
 lines explicitly (including changes beyond the staged version). Blame is a
-bounded text read: 8 MiB of output and at most 100,000 lines.
+bounded text read: 8 MiB of output and at most 100,000 lines. Undecodable
+author and summary bytes display as replacement characters. File content must
+still be UTF-8 text; attribution uses the original object ID.
 
 Press `?` for the current view's bindings and action names; use `F1` while
 typing so `?` remains ordinary text. Help, the footer and keyboard dispatch

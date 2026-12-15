@@ -53,6 +53,7 @@ impl Service {
             // Only moves refs/remotes/* and adds missing tags; Git's own ref locks suffice, and a slow
             // network must not block local writes such as switching branches.
             let repo = self.repo(handle)?;
+            repo.verify_mutation_target()?;
             return crate::process::without_read_deadline(|| {
                 repo.remote_action(action, askpass, false, None)
             });
@@ -529,9 +530,11 @@ impl Repository {
             || remote.len() > 1024
             || remote.chars().any(char::is_control)
             || !remotes.iter().any(|r| r == remote)
-            || !self
-                .check(&["check-ref-format", &format!("refs/remotes/{remote}/check")])?
-                .success
+            // A nonempty ASCII alphanumeric component always forms a valid ref here.
+            || (!remote.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                && !self
+                    .check(&["check-ref-format", &format!("refs/remotes/{remote}/check")])?
+                    .success)
         {
             return Err(Error::new(
                 "invalidRemote",
@@ -667,6 +670,9 @@ impl Repository {
                     Some(branch) => format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}"),
                     None => format!("+refs/heads/*:refs/remotes/{remote}/*"),
                 });
+                if matches!(action, RemoteAction::BackgroundFetch) {
+                    self.verify_mutation_target()?;
+                }
                 let output = self.write(&a, &env, &[], 0)?;
                 network_result(output, wsl && interactive)
             }

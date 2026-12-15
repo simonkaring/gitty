@@ -45,6 +45,150 @@ pub(super) fn open(service: &mut Service, path: &Path) -> RepositoryState {
 }
 
 #[test]
+fn stage_rejects_replaced_native_repository() {
+    let d = tempfile::tempdir().unwrap();
+    let checkout = d.path().join("checkout");
+    let original = d.path().join("original");
+    std::fs::create_dir(&checkout).unwrap();
+    git(&checkout, &["init", "-b", "main"]);
+    std::fs::write(checkout.join("file"), b"original index").unwrap();
+    git(&checkout, &["add", "file"]);
+    std::fs::write(checkout.join("file"), b"original working").unwrap();
+    let (mut service, _data, stale) = service_for(&checkout);
+
+    std::fs::rename(&checkout, &original).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    git(&checkout, &["init", "-b", "main"]);
+    std::fs::write(checkout.join("file"), b"replacement index").unwrap();
+    git(&checkout, &["add", "file"]);
+    std::fs::write(checkout.join("file"), b"replacement working").unwrap();
+    assert_stale_stage_then_reopen(
+        &mut service,
+        &stale,
+        &checkout,
+        &original.join(".git"),
+        &checkout.join(".git"),
+    );
+    assert_eq!(
+        std::fs::read(original.join("file")).unwrap(),
+        b"original working"
+    );
+}
+
+#[test]
+fn stage_rejects_redirected_native_gitfile() {
+    let d = tempfile::tempdir().unwrap();
+    let checkout = d.path().join("checkout");
+    let replacement = d.path().join("replacement");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    git(
+        &checkout,
+        &["init", "-b", "main", "--separate-git-dir=../old.git"],
+    );
+    git(
+        &replacement,
+        &["init", "-b", "main", "--separate-git-dir=../new.git"],
+    );
+    std::fs::write(checkout.join("file"), b"original index").unwrap();
+    git(&checkout, &["add", "file"]);
+    std::fs::write(replacement.join("file"), b"replacement index").unwrap();
+    git(&replacement, &["add", "file"]);
+    std::fs::write(checkout.join("file"), b"replacement working").unwrap();
+    let (mut service, _data, stale) = service_for(&checkout);
+
+    std::fs::copy(replacement.join(".git"), checkout.join(".git")).unwrap();
+    assert_stale_stage_then_reopen(
+        &mut service,
+        &stale,
+        &checkout,
+        &d.path().join("old.git"),
+        &d.path().join("new.git"),
+    );
+    assert_eq!(
+        std::fs::read(replacement.join("file")).unwrap(),
+        b"replacement index"
+    );
+}
+
+fn assert_stale_stage_then_reopen(
+    service: &mut Service,
+    stale: &str,
+    checkout: &Path,
+    original_git: &Path,
+    replacement_git: &Path,
+) {
+    let original_index = original_git.join("index");
+    let replacement_index = replacement_git.join("index");
+    let original_bytes = std::fs::read(&original_index).unwrap();
+    let replacement_bytes = std::fs::read(&replacement_index).unwrap();
+    let paths = ["file".into()];
+    let result = service.stage(stale, &paths);
+    assert_eq!(std::fs::read(&original_index).unwrap(), original_bytes);
+    assert!(
+        std::fs::read(&replacement_index).unwrap() == replacement_bytes,
+        "replacement index changed after stale stage returned {result:?}"
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("file")).unwrap(),
+        b"replacement working"
+    );
+    assert!(
+        !replacement_git.join(".gitty-mutation.lock").exists(),
+        "replacement lock was created after stale stage returned {result:?}"
+    );
+    assert_eq!(result.unwrap_err().code, "staleOperation");
+
+    let fresh = open(service, checkout);
+    service.stage(&fresh.session.handle, &paths).unwrap();
+    assert_eq!(git(checkout, &["show", ":file"]), "replacement working");
+    assert_eq!(std::fs::read(original_index).unwrap(), original_bytes);
+    assert_eq!(
+        std::fs::read(checkout.join("file")).unwrap(),
+        b"replacement working"
+    );
+}
+
+#[test]
+fn stage_rejects_redirected_native_core_worktree() {
+    let d = tempfile::tempdir().unwrap();
+    let checkout = d.path().join("checkout");
+    let redirected = d.path().join("redirected");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::create_dir(&redirected).unwrap();
+    git(&checkout, &["init", "-b", "main"]);
+    std::fs::write(checkout.join("file"), b"index").unwrap();
+    git(&checkout, &["add", "file"]);
+    std::fs::write(checkout.join("file"), b"original working").unwrap();
+    std::fs::write(redirected.join("file"), b"redirected working").unwrap();
+    let (mut service, _data, stale) = service_for(&checkout);
+    let index = checkout.join(".git/index");
+    let original_bytes = std::fs::read(&index).unwrap();
+
+    std::fs::write(redirected.join(".git"), b"gitdir: ../checkout/.git\n").unwrap();
+    git(&checkout, &["config", "core.worktree", "../../redirected"]);
+    let paths = ["file".into()];
+    let result = service.stage(&stale, &paths);
+    assert!(
+        std::fs::read(&index).unwrap() == original_bytes,
+        "shared index changed after stale stage returned {result:?}"
+    );
+    assert_eq!(result.unwrap_err().code, "staleOperation");
+    assert_eq!(
+        std::fs::read(checkout.join("file")).unwrap(),
+        b"original working"
+    );
+    assert_eq!(
+        std::fs::read(redirected.join("file")).unwrap(),
+        b"redirected working"
+    );
+
+    let fresh = open(&mut service, &redirected);
+    service.stage(&fresh.session.handle, &paths).unwrap();
+    assert_eq!(git(&redirected, &["show", ":file"]), "redirected working");
+}
+
+#[test]
 fn stage_and_unstage_take_every_file_of_a_large_change_in_one_request() {
     let d = init();
     std::fs::create_dir(d.path().join("dir")).unwrap();
@@ -1390,6 +1534,45 @@ fn batched_history_shows_non_utf8_commit_metadata_lossily_but_detail_stays_stric
     let page = repo.history(None, 200, HistoryQuery::default()).unwrap();
     assert_eq!(page.commits.len(), 1);
     assert_eq!(page.commits[0].subject, "subject \u{fffd}");
+    assert_eq!(repo.commit(&id).unwrap_err().code, "unsupportedEncoding");
+}
+
+#[test]
+fn search_finds_commits_through_non_utf8_log_metadata() {
+    let d = init();
+    git(d.path(), &["config", "i18n.logOutputEncoding", "UTF-8"]);
+    let tree = git(d.path(), &["hash-object", "-t", "tree", "-w", "--stdin"]);
+    let clean = format!(
+        "tree {tree}\nauthor Test <test@example.org> 1699999999 +0000\n\
+         committer Test <test@example.org> 1699999999 +0000\n\nclean ancestor\n"
+    );
+    let parent = store_commit(d.path(), clean.as_bytes());
+    let mut raw = format!("tree {tree}\nparent {parent}\n").into_bytes();
+    raw.extend_from_slice(
+        b"author \xffAuthorToken <\xffMailToken@example.org> 1700000000 +0000\n\
+          committer Test <test@example.org> 1700000000 +0000\n\n\
+          subject\n\n\xffBodyToken\n",
+    );
+    let id = store_commit(d.path(), &raw);
+    git(d.path(), &["update-ref", "refs/heads/main", &id]);
+
+    let (service, _data, handle) = service_for(d.path());
+    let repo = service.repo(&handle).unwrap();
+    for (needle, expected) in [
+        (parent.as_str(), parent.as_str()),
+        (id.as_str(), id.as_str()),
+        ("clean ancestor", parent.as_str()),
+        ("\u{fffd}AUTHORTOKEN", id.as_str()),
+        ("\u{fffd}MAILTOKEN", id.as_str()),
+        ("\u{fffd}BODYTOKEN", id.as_str()),
+    ] {
+        let result = repo
+            .search(text_query(needle))
+            .unwrap_or_else(|error| panic!("search for {needle:?} failed: {error:?}"));
+        assert_eq!(result.commits.len(), 1, "{needle:?}");
+        assert_eq!(result.commits[0].id, expected, "{needle:?}");
+        assert!(!result.truncated);
+    }
     assert_eq!(repo.commit(&id).unwrap_err().code, "unsupportedEncoding");
 }
 

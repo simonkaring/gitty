@@ -2221,6 +2221,25 @@ fn operations_merge_and_cherry_pick_abort_preserve_unrelated_edits() {
     }
 }
 
+fn write_mock_editor_script(path: &Path) {
+    // On Windows, python3 may resolve to the Microsoft Store stub.
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let script = format!(
+        r#"#!/usr/bin/env {python}
+import socket, sys, os
+port = int(os.environ["GITTY_EDITOR_PORT"])
+token = os.environ["GITTY_EDITOR_TOKEN"].encode()
+path = sys.argv[1].encode()
+s = socket.socket()
+s.connect(("127.0.0.1", port))
+s.sendall(len(token).to_bytes(4, 'big') + token + len(path).to_bytes(4, 'big') + path)
+res = s.recv(1)
+sys.exit(0 if res == b'1' else 1)
+"#
+    );
+    crate::bridge::write_helper_script(path, &script).unwrap();
+}
+
 #[test]
 fn operations_rebase_interactive_reword_squash_and_exec_guards() {
     let f = Fixture::new();
@@ -2307,25 +2326,7 @@ fn operations_rebase_interactive_reword_squash_and_exec_guards() {
     let token = "test-rebase-token".to_string();
 
     let script_path = f2.dir.path().join("test-editor.py");
-    let script_code = r#"#!/usr/bin/env python3
-import socket, sys, os
-port = int(os.environ["GITTY_EDITOR_PORT"])
-token = os.environ["GITTY_EDITOR_TOKEN"].encode()
-path = sys.argv[1].encode()
-s = socket.socket()
-s.connect(("127.0.0.1", port))
-s.sendall(len(token).to_bytes(4, 'big') + token + len(path).to_bytes(4, 'big') + path)
-res = s.recv(1)
-sys.exit(0 if res == b'1' else 1)
-"#;
-    std::fs::write(&script_path, script_code).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perms).unwrap();
-    }
+    write_mock_editor_script(&script_path);
 
     let editor_registry = Arc::new(crate::editor::EditorRegistry::new(port, token, script_path));
 
@@ -2542,25 +2543,7 @@ fn operations_rebase_interactive_cancel_halts_helper_and_preserves_state() {
     let token = "test-cancel-token".to_string();
 
     let script_path = f.dir.path().join("test-editor-cancel.py");
-    let script_code = r#"#!/usr/bin/env python3
-import socket, sys, os
-port = int(os.environ["GITTY_EDITOR_PORT"])
-token = os.environ["GITTY_EDITOR_TOKEN"].encode()
-path = sys.argv[1].encode()
-s = socket.socket()
-s.connect(("127.0.0.1", port))
-s.sendall(len(token).to_bytes(4, 'big') + token + len(path).to_bytes(4, 'big') + path)
-res = s.recv(1)
-sys.exit(0 if res == b'1' else 1)
-"#;
-    std::fs::write(&script_path, script_code).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perms).unwrap();
-    }
+    write_mock_editor_script(&script_path);
 
     let editor_registry = Arc::new(crate::editor::EditorRegistry::new(port, token, script_path));
 

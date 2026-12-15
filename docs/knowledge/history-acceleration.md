@@ -27,6 +27,8 @@ repository. Status checks effective configuration, Git-resolved primary paths,
 and alternates, without walking commits; SSH/WSL file tests run where Git runs.
 Presence is metadata evidence, not graph validation or filter coverage.[^backend]
 
+The job checks [native session identity](git-mutation-safeguards.md) before
+writing, even though it runs separately from ordinary mutations.
 The write rechecks `core.commitGraph=false` and uses the logged mutation command
 contract with a 15-minute deadline. A separate common-directory job registry rejects
 duplicate graph writes without holding the ordinary mutation lock, so stage/commit,

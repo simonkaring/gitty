@@ -34,7 +34,8 @@ Nothing else matters to most users until this is done.
 1. Linux: verify the new Unix session isolation, terminal restore on panic
    and Ctrl-C, and askpass with a user's credential helper and SSH agent. Port
    `scripts/test-tui.py` (Python `pty`) to run on Linux in CI.
-2. Turn on `WRITES` for Linux once step 1 passes. Ship that before Windows.
+2. Linux writes are enabled (`cfg!(unix)`); the CI and live credential checks
+   above remain separate verification work.
 3. Windows: confirm console isolation and that Windows OpenSSH calls our
    askpass helper. Add a ConPTY smoke test (or a documented manual checklist
    if automation isn't feasible), then turn on `WRITES` for Windows.

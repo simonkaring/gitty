@@ -36,6 +36,10 @@ npm run test:headless
 npm run test:e2e                 # Rendered browser + isolated real Git
 ```
 
+The interactive rebase tests use a Python 3 mock editor. Make sure `python`
+on Windows or `python3` on Unix launches a working interpreter on `PATH`.
+A Windows Store execution alias alone can cause an editor prompt timeout.
+
 For slow desktop operations, set `$env:GITTY_TRACE_PROCESS="1"` in PowerShell
 before `npm run desktop`. The terminal prints each captured process's launch and
 total time plus mutation-lock waits, without arguments, stdin, or environment

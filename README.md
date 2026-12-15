@@ -57,7 +57,7 @@ Full details: [features](docs/features.md) · [terminal UI and CLI](docs/tui-and
 
 Times are from launch, medians of 3 runs, read from each app's own interface; GitCraft draws natively, so it was read with OCR. Its history was on screen in every run but couldn't be timed here: it opens hundreds of commits down and, on the 100k-commit repo, truncates messages to one word, so the history, outside-commit and search rows are – for it. Memory and CPU come from a 30-minute run with all four apps open on the Linux kernel at once; none grew while idle. Windows 11 VM (AMD EPYC 9V74, 8 cores, 64 GB), Git 2.56, 2026-12-03 to 2026-12-08. The Linux kernel repo is torvalds/linux (1.5 million commits).
 
-¹ A plain commit list without a graph. ² Nor 20 s after the window got focus. ³ Gitty bug: search stops at old kernel commits whose metadata isn't UTF-8.
+¹ A plain commit list without a graph. ² Nor 20 s after the window got focus. ³ In this run, non-UTF-8 commit metadata stopped search. Search now tolerates undecodable metadata; the kernel benchmark has not been rerun.
 
 ### Terminal UIs (Windows)
 
@@ -74,7 +74,7 @@ Times are from launch, medians of 3 runs, read from each app's own interface; Gi
 | CPU while idle | 0.0–0.8% | 1.5–2.6% |
 | Size | 8 MiB | 9 MiB |
 
-Same machine and method, in a 160×48 pseudo console; searches use the subject's first words, timed from Enter. ¹ Streams the current branch's log; Gitty's TUI lays out every branch first. ² gitui shows no total, so this is its first listed file. ³ The same Gitty search bug.
+Same machine and method, in a 160×48 pseudo console; searches use the subject's first words, timed from Enter. ¹ Streams the current branch's log; Gitty's TUI lays out every branch first. ² gitui shows no total, so this is its first listed file. ³ The same historical search failure.
 
 ### Gitty vs GitKraken (macOS)
 

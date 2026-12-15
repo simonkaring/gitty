@@ -1454,10 +1454,17 @@ pub(crate) fn input_stdio(input: &[u8], max_input: usize) -> Result<Stdio> {
 }
 fn checked_output(o: Output) -> Result<Vec<u8>> {
     if !o.success {
-        return Err(Error::new(
-            "git",
-            String::from_utf8_lossy(&o.stderr).trim().to_string(),
-        ));
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            match o.code {
+                Some(code) => format!("Git exited with status {code}"),
+                None => "Git was terminated by a signal".into(),
+            }
+        } else {
+            stderr.to_owned()
+        };
+        return Err(Error::new("git", message));
     }
     Ok(o.stdout)
 }
@@ -1477,6 +1484,27 @@ pub fn validate_distribution(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_output_reports_failed_git_without_exposing_stdout() {
+        for (stderr, code, expected) in [
+            ("", Some(7), "Git exited with status 7"),
+            (" \r\n\t", Some(128), "Git exited with status 128"),
+            ("", None, "Git was terminated by a signal"),
+            (" \n fatal: Git refused \r\n", Some(1), "fatal: Git refused"),
+        ] {
+            let error = checked_output(Output {
+                stdout: b"private repository data".to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+                success: false,
+                code,
+            })
+            .unwrap_err();
+            assert_eq!(error.code, "git");
+            assert_eq!(error.message, expected);
+        }
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn native_git_resolution_preserves_path_choice_and_fails_closed() {

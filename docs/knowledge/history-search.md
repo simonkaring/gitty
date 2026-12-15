@@ -48,6 +48,9 @@ working-tree-only refreshes keep the reader's position. `reveal(WORKING_ID)`
 from the command palette, blocked-branch review, or a graph row selects it and
 scrolls the graph to the top.[^pane][^graph][^reveal-tests][^reveal-palette]
 
+Native search matches undecodable author, email and message bytes as replacement
+characters. Only full validated object IDs feed summary hydration. A result can
+still fail strict commit-detail decoding.[^backend]
 Native search semantics and the 500-match limit remain defined by the backend;
 demo search uses simplified synthetic matches, not native Git coverage.[^backend]
 The backend retains the single topological OR-matching walk and 501st-match

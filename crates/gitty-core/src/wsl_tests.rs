@@ -171,6 +171,70 @@ fn wsl_open_state_status_and_commit() {
 }
 
 #[test]
+fn wsl_non_utf8_paths_do_not_alias_the_replacement_character() {
+    let Some(d) = distro() else { return };
+    let tree = Tree::new(&d);
+    let f = Fixture::new(&tree, "non-utf8");
+    let valid = "x\u{fffd}";
+    let paths = [valid.into()];
+    f.write(valid, "valid");
+    let reviewed = f.repo.status().unwrap().fingerprint;
+    crate::repository::require_complete_status(&reviewed).unwrap();
+    let original_index = f.git(&["ls-files", "--stage", "-z"]);
+
+    wsl(
+        &d,
+        &[
+            "sh",
+            "-ec",
+            r#"cd "$1"
+               printf '%s' ff > "x$(printf '\377')"
+               printf '%s' fe > "x$(printf '\376')""#,
+            "sh",
+            &f.path,
+        ],
+    );
+    assert_eq!(f.repo.status().unwrap_err().code, "unsupportedEncoding");
+
+    let assert_worktree = || {
+        let contents = wsl(
+            &d,
+            &[
+                "sh",
+                "-ec",
+                r#"cd "$1"
+                   for name in "x$(printf '\377')" "x$(printf '\376')" "$2"; do
+                       cat -- "$name"
+                       printf '\000'
+                   done"#,
+                "sh",
+                &f.path,
+                valid,
+            ],
+        );
+        assert_eq!(contents.as_bytes(), b"ff\0fe\0valid\0");
+    };
+    f.service.stage(&f.handle, &paths).unwrap();
+    assert_eq!(
+        f.git(&["ls-files", "-z"]).as_bytes(),
+        b"file\0x\xef\xbf\xbd\0"
+    );
+    f.service.unstage(&f.handle, &paths).unwrap();
+    assert_eq!(f.git(&["ls-files", "--stage", "-z"]), original_index);
+    assert_worktree();
+
+    assert_eq!(
+        f.service
+            .discard(&f.handle, &paths, &reviewed)
+            .unwrap_err()
+            .code,
+        "unsupportedEncoding"
+    );
+    assert_eq!(f.git(&["ls-files", "--stage", "-z"]), original_index);
+    assert_worktree();
+}
+
+#[test]
 fn wsl_background_fetch_pull_and_push() {
     let Some(d) = distro() else { return };
     let tree = Tree::new(&d);

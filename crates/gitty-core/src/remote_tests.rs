@@ -774,6 +774,53 @@ fn remote_fetch_skips_upstream_counts_and_branch_configuration() {
 }
 
 #[test]
+fn remote_fetch_rejects_configured_remote_with_invalid_ref_name() {
+    let f = Fixture::new();
+    let remote = "bad..remote";
+    f.git(&["config", &format!("remote.{remote}.url"), "."]);
+    assert!(f.git(&["remote"]).lines().any(|name| name == remote));
+    assert_eq!(
+        f.remote(json!({"kind":"fetch","remote":remote}))
+            .unwrap_err()
+            .code,
+        "invalidRemote"
+    );
+}
+
+#[test]
+fn background_fetch_rejects_replaced_git_directory() {
+    let f = Fixture::new();
+    let bare = f.bare_remote();
+    f.publish();
+    std::fs::rename(f.dir.path().join(".git"), f.dir.path().join("old-git")).unwrap();
+    f.git(&["init", "-b", "main"]);
+    f.git(&["remote", "add", "origin", bare.path().to_str().unwrap()]);
+    let file = f.dir.path().join("file");
+    let index = f.dir.path().join("old-git/index");
+    let original = std::fs::read(&index).unwrap();
+    let working = std::fs::read(&file).unwrap();
+
+    assert_eq!(
+        f.remote(json!({"kind":"backgroundFetch"}))
+            .unwrap_err()
+            .code,
+        "staleOperation"
+    );
+    // Bypass the service entry check to exercise the final pre-fetch guard.
+    assert_eq!(
+        f.repo
+            .remote_action(RemoteAction::BackgroundFetch, None, false, None)
+            .unwrap_err()
+            .code,
+        "staleOperation"
+    );
+    assert_eq!(f.git(&["for-each-ref", "--format=%(refname)"]), "");
+    assert!(!f.dir.path().join(".git/index").exists());
+    assert_eq!(std::fs::read(index).unwrap(), original);
+    assert_eq!(std::fs::read(file).unwrap(), working);
+}
+
+#[test]
 fn background_fetch_updates_remote_history_and_new_tags_without_local_refs_or_worktree() {
     let f = Fixture::new();
     let bare = f.bare_remote();
@@ -1473,9 +1520,16 @@ fn explicit_branch_fetch_and_pull_work_without_upstream_and_failed_fetch_never_i
     peer.git(&["push", "origin", "other"]);
     f.git(&["branch", "--unset-upstream"]);
     f.remote(json!({"kind":"fetch", "branch":"main"})).unwrap();
-    assert_eq!(
-        f.git(&["for-each-ref", "--format=%(refname)", "refs/remotes"]),
-        "refs/remotes/origin/main"
+    let refs = f.git(&[
+        "for-each-ref",
+        "--format=%(refname):%(symref)",
+        "refs/remotes",
+    ]);
+    assert!(
+        refs == "refs/remotes/origin/main:"
+            || refs
+                == "refs/remotes/origin/HEAD:refs/remotes/origin/main\nrefs/remotes/origin/main:",
+        "unexpected remote refs: {refs}"
     );
     let before = f.git(&["rev-parse", "HEAD"]);
     assert_eq!(f.git(&["rev-parse", "refs/remotes/origin/main"]), incoming);

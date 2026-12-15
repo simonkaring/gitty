@@ -24,6 +24,7 @@ okf_version: "0.2"
 
 # Verification and upkeep
 
+- [Engineering programme](engineering-programme.md) - Phase gates, implementation queue, compatibility evidence and batch verification.
 - [Demo and native verification](demo-and-native-verification.md) - Which checks exercise simulated IPC, real Git, or platform runtime behavior.
 - [Headless inspection](headless-inspection.md) - Headless CLI and stdio repository API, conditional host discovery, and real-Git browser test bridge.
 - [Real-Git browser agent testing](browser-agent-testing.md) - Fixture-bounded Playwright access to real Git mutations and its desktop verification limits.

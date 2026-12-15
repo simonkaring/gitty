@@ -51,8 +51,9 @@ fn parse(path: &str, revision: Option<String>, bytes: &[u8]) -> Result<Blame> {
             "Blame requires a text file.",
         ));
     }
-    let raw = process::text_ref(bytes)?;
-    let mut input = raw.split_terminator('\n');
+    let mut input = bytes
+        .split_inclusive(|&byte| byte == b'\n')
+        .map(|line| line.strip_suffix(b"\n").unwrap_or(line));
     let mut result = Blame {
         path: path.into(),
         revision,
@@ -63,19 +64,21 @@ fn parse(path: &str, revision: Option<String>, bytes: &[u8]) -> Result<Blame> {
         if result.lines.len() == MAX_LINES {
             return Err(Error::new("outputLimit", "Blame exceeded 100,000 lines."));
         }
-        let fields: Vec<_> = header.split_whitespace().collect();
-        if !(3..=4).contains(&fields.len()) {
+        let mut fields = process::text_ref(header)?.split_ascii_whitespace();
+        let (Some(oid), Some(original_line), Some(line)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
             return Err(malformed());
-        }
-        let oid = fields[0];
+        };
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(malformed());
         }
-        let original_line: u64 = fields[1].parse().map_err(|_| malformed())?;
-        let line: u64 = fields[2].parse().map_err(|_| malformed())?;
+        let original_line: u64 = original_line.parse().map_err(|_| malformed())?;
+        let line: u64 = line.parse().map_err(|_| malformed())?;
         if fields
-            .get(3)
+            .next()
             .is_some_and(|count| !count.parse::<u64>().is_ok_and(|n| n > 0))
+            || fields.next().is_some()
         {
             return Err(malformed());
         }
@@ -84,23 +87,23 @@ fn parse(path: &str, revision: Option<String>, bytes: &[u8]) -> Result<Blame> {
         }
         let (mut author, mut summary, mut content) = (None, None, None);
         for field in input.by_ref() {
-            if let Some(text) = field.strip_prefix('\t') {
-                content = Some(text.to_owned());
+            if let Some(text) = field.strip_prefix(b"\t") {
+                content = Some(process::text_ref(text)?.to_owned());
                 break;
             }
-            if let Some(text) = field.strip_prefix("author ") {
-                author = Some(text.to_owned());
+            if let Some(text) = field.strip_prefix(b"author ") {
+                author = Some(text);
             }
-            if let Some(text) = field.strip_prefix("summary ") {
-                summary = Some(text.to_owned());
+            if let Some(text) = field.strip_prefix(b"summary ") {
+                summary = Some(text);
             }
         }
         if !result.commits.contains_key(oid) {
             result.commits.insert(
                 oid.into(),
                 BlameCommit {
-                    author: author.ok_or_else(malformed)?,
-                    summary: summary.ok_or_else(malformed)?,
+                    author: String::from_utf8_lossy(author.ok_or_else(malformed)?).into_owned(),
+                    summary: String::from_utf8_lossy(summary.ok_or_else(malformed)?).into_owned(),
                 },
             );
         }
@@ -231,6 +234,20 @@ mod tests {
         let first = git(&["rev-parse", "HEAD"]);
         git(&["mv", "old", "odd [name].txt"]);
         git(&["commit", "-qm", "rename"]);
+        git(&["config", "i18n.logOutputEncoding", "UTF-8"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let tree = git(&["rev-parse", "HEAD^{tree}"]);
+        // Write the commit object directly: commit commands may recode invalid UTF-8.
+        let mut raw = format!("tree {tree}\n").into_bytes();
+        raw.extend_from_slice(
+            b"author Raw \xff Author <blame@example.invalid> 1700000000 +0000\n\
+              committer Blame Test <blame@example.invalid> 1700000000 +0000\n\n\
+              Raw \xff summary\n",
+        );
+        let fixture = ".git/blame-fixture";
+        std::fs::write(root.path().join(fixture), raw).unwrap();
+        let raw_commit = git(&["hash-object", "-t", "commit", "-w", "--", fixture]);
+        std::fs::remove_file(root.path().join(fixture)).unwrap();
         let service = Service::new(data.path().into());
         let handle = service
             .open(RepositoryLocation::Native {
@@ -247,20 +264,40 @@ mod tests {
         assert_eq!(blame.commits.len(), 1);
         assert_eq!(blame.commits[&first].summary, "original");
         assert_eq!(git(&["status", "--porcelain=v2"]), before);
-        std::fs::write(
-            root.path().join("odd [name].txt"),
-            "first\nnew working line\nthird\n",
-        )
-        .unwrap();
-        let index = std::fs::read(root.path().join(".git/index")).unwrap();
+
+        let refs = git(&["show-ref"]);
+        let objects = git(&["count-objects", "-v"]);
+        let index_path = root.path().join(".git/index");
+        let index = std::fs::read(&index_path).unwrap();
+        let working_file = root.path().join("odd [name].txt");
+        let working_bytes = std::fs::read(&working_file).unwrap();
+        let blame = repo.blame(Some(&raw_commit), "odd [name].txt").unwrap();
+        assert_eq!(blame.revision.as_deref(), Some(raw_commit.as_str()));
+        assert_eq!(blame.commits.len(), 1);
+        assert_eq!(blame.commits[&raw_commit].author, "Raw \u{fffd} Author");
+        assert_eq!(blame.commits[&raw_commit].summary, "Raw \u{fffd} summary");
+        let expected = ["first", "second", "third"];
+        assert_eq!(blame.lines.len(), expected.len());
+        for (i, (line, content)) in blame.lines.iter().zip(expected).enumerate() {
+            assert_eq!(line.oid.as_deref(), Some(raw_commit.as_str()));
+            assert_eq!(line.original_line, i as u64 + 1);
+            assert_eq!(line.line, i as u64 + 1);
+            assert_eq!(line.content, content);
+        }
+        assert_eq!(git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&["show-ref"]), refs);
+        assert_eq!(git(&["count-objects", "-v"]), objects);
+        assert_eq!(std::fs::read(&index_path).unwrap(), index);
+        assert_eq!(std::fs::read(&working_file).unwrap(), working_bytes);
+        assert_eq!(git(&["status", "--porcelain=v2"]), before);
+
+        std::fs::write(&working_file, "first\nnew working line\nthird\n").unwrap();
+        let index = std::fs::read(&index_path).unwrap();
         let blame = repo.blame(None, "odd [name].txt").unwrap();
         assert_eq!(blame.lines[0].oid.as_deref(), Some(first.as_str()));
         assert_eq!(blame.lines[1].oid, None);
         assert_eq!(blame.lines[1].content, "new working line");
-        assert_eq!(
-            std::fs::read(root.path().join(".git/index")).unwrap(),
-            index
-        );
+        assert_eq!(std::fs::read(&index_path).unwrap(), index);
         assert!(repo.blame(Some("HEAD"), "../outside").is_err());
         assert!(repo.blame(None, "missing").is_err());
         std::fs::write(root.path().join("huge"), vec![b'x'; LIMIT + 1]).unwrap();
@@ -276,14 +313,71 @@ mod tests {
     }
 
     #[test]
+    fn blame_parser_tolerates_invalid_metadata_and_preserves_attribution_and_source() {
+        let raw = b"1234567890abcdef1234567890abcdef12345678 4 1 3\n\
+                    author A\xff B\n\
+                    author-mail <a\xff@example.invalid>\n\
+                    committer C\xff\n\
+                    committer-mail <c\xff@example.invalid>\n\
+                    summary Fix \xff\n\
+                    filename file\n\
+                    \tfirst\r\n\
+                    1234567890abcdef1234567890abcdef12345678 5 2\n\
+                    \t\n\
+                    1234567890abcdef1234567890abcdef12345678 6 3\n\
+                    \t\tlast";
+        let blame = parse("file", None, raw).unwrap();
+        let oid = "1234567890abcdef1234567890abcdef12345678";
+        assert_eq!(blame.commits.len(), 1);
+        assert_eq!(blame.commits[oid].author, "A\u{fffd} B");
+        assert_eq!(blame.commits[oid].summary, "Fix \u{fffd}");
+        assert_eq!(
+            blame
+                .lines
+                .iter()
+                .map(|line| (
+                    line.oid.as_deref(),
+                    line.original_line,
+                    line.line,
+                    line.content.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (Some(oid), 4, 1, "first\r"),
+                (Some(oid), 5, 2, ""),
+                (Some(oid), 6, 3, "\tlast"),
+            ]
+        );
+    }
+
+    #[test]
+    fn blame_parser_rejects_non_utf8_source() {
+        let raw = b"1234567890abcdef1234567890abcdef12345678 1 1 1\n\
+                    author A\xff\n\
+                    summary fix\n\
+                    \tbad\xff\n";
+        assert_eq!(
+            parse("file", None, raw).unwrap_err().code,
+            "unsupportedEncoding"
+        );
+    }
+
+    #[test]
     fn blame_parser_refuses_incomplete_binary_and_oversized_output() {
         for raw in [
             b"bad\n".as_slice(),
-            b"\0",
+            b"1234567890abcdef1234567890abcdef1234567z 1 1 1\n\
+              author A\nsummary fix\n\ttext\n",
+            b"1234567890abcdef1234567890abcdef12345678 1 1 1 extra\n\
+              author A\nsummary fix\n\ttext\n",
             b"0000000000000000000000000000000000000000 1 1\n",
         ] {
-            assert!(parse("file", None, raw).is_err());
+            assert_eq!(parse("file", None, raw).unwrap_err().code, "gitParse");
         }
+        assert_eq!(
+            parse("file", None, b"\0").unwrap_err().code,
+            "unsupportedBlame"
+        );
         assert_eq!(
             parse("file", None, &vec![b'x'; LIMIT + 1])
                 .unwrap_err()

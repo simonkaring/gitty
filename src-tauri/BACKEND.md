@@ -72,6 +72,9 @@ When `lineIndices` is supplied to `repository_stage_hunk` or `repository_unstage
   The safety settings above are targeted overrides, not a config-file exclusion.
   Search also disables signature verification so `log.showSignature` cannot launch GPG.
   Partial/promisor clones are explicitly unsupported to preserve offline behavior.
+- Failed `process::checked` and `checked_with_input` reads with blank stderr
+  report Git's exit status or signal termination as a `git` error. Captured
+  stdout is never substituted for missing diagnostics.
 - Blocking work runs in Tauri blocking workers. Captured commands have a 30-second
   limit and a 32-MiB limit per output stream. Requests have a 60-second subprocess
   budget. Streaming commands instead have a 30-second wait limit for each record,
@@ -147,7 +150,11 @@ When `lineIndices` is supplied to `repository_stage_hunk` or `repository_unstage
   uses replacement characters for undecodable bytes, and so do the rows of a
   history page: one commit in a legacy encoding (a Latin-1 author name) shows
   replacement characters instead of failing the 200 commits around it. The
-  single-commit detail read stays strict and returns `unsupportedEncoding`.
+  search scan also substitutes replacement characters in undecodable author,
+  email and message text emitted by Git. Matching uses that text, but only
+  validated full hexadecimal OIDs identify results. Git may transcode declared
+  encodings for the scan while raw batch summaries still show replacements.
+  The single-commit detail read stays strict and returns `unsupportedEncoding`.
 - Status fingerprints include tracked/untracked content so repeated edits with
   unchanged status letters still refresh. Untracked files are hashed with one
   `hash-object --no-filters --stdin-paths` batch; a name the line protocol cannot
@@ -681,6 +688,18 @@ targeted conflict resolutions have the additional contract documented below.
   inside the lock, so checks and the write are one unit relative to other Gitty
   sessions. External Git can still change the repository before the subprocess
   acquires Git's own index/ref locks. Reads are never blocked.
+- A live native session records root, Git-directory and common-directory
+  filesystem IDs at open (device/inode on Unix, volume serial/file index on
+  Windows). The IDs are private to the engine. Before acquiring the advisory
+  file lock, ordinary writes check that the directories still match. Under
+  that lock, including nested reviewed actions, Gitty rechecks their IDs
+  around `rev-parse` discovery of the bare flag, Git directory, common
+  directory and worktree root. Unavailable IDs or a failed/mismatched probe
+  refuse the write with `staleOperation`; reopen and review the repository.
+  Background fetch and commit-graph maintenance independently verify the
+  target before writing. These checks detect already-visible redirections;
+  they cannot pin a path across an external rename after verification or
+  across a new session. WSL and SSH do not inspect local filesystem IDs.
 - Applying a saved identity explicitly sets `user.name` and `user.email` in repository-local Git config (`git config --local --replace-all`), shared by linked worktrees. Values are validated like commit profiles and local values are compared against `expectedLocal` under the mutation lock; external changes detected before writing return `staleOperation`. Only those two keys are written, not global Git config. Git config writes use separate commands, so a failure after the first command may leave one field changed; clients re-read the identity after any failure. Worktree-specific config can override the shared local values and is shown separately in the effective read.
 - Before an ordinary stage/unstage/commit write: bare repositories are rejected (`bareRepository`); an
   in-progress merge, rebase, `am`, cherry-pick, revert, sequencer run or bisect is

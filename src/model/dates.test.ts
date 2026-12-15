@@ -38,8 +38,8 @@ describe('commitDay', () => {
   it('labels recent days relatively and groups by local calendar day', () => {
     expect(commitDay(at(0), now)?.label).toBe('Today');
     expect(commitDay(at(1), now)?.label).toBe('Yesterday');
-    expect(commitDay(at(3), now)?.label).toBe('Friday');
-    expect(commitDay(at(10), now)?.label).toBe('Nov 6');
+    expect(commitDay(at(3), now)?.label).toBe(new Date(2026, 10, 13, 9).toLocaleDateString(undefined, { weekday: 'long' }));
+    expect(commitDay(at(10), now)?.label).toBe(new Date(2026, 10, 6, 9).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
     expect(commitDay(at(0), now)?.key).toBe(commitDay(at(0) + 3600, now)?.key);
     expect(commitDay(Number.NaN, now)).toBeNull();
   });

@@ -60,6 +60,13 @@ policies rather than replacing them with a generic runner. Only the local
 askpass and editor bridges are transport-specific: they exist for native and,
 through WSL interop, for WSL, and are refused for SSH rather than forwarded.[^process][^contract]
 
+Checked Git reads report the exit status or termination when stderr is blank;
+never use stdout as the fallback because it can contain repository data.[^process]
+The [mutation target check](git-mutation-safeguards.md) uses native directory
+IDs only. On WSL, the real `wsl_non_utf8_paths_do_not_alias_the_replacement_character`
+fixture checks that strict status and discard refusal coexist with literal
+UTF-8 staging when distinct paths would display identically.[^wsl-tests]
+
 Native macOS Git caches its PATH-selected executable once, bypassing only Apple's
 `/usr/bin/git` shim via a validated `xcrun --find git` result; failures use plain
 `git`. Custom wrappers and Windows/WSL/SSH Git selection remain intact. Captured
@@ -126,8 +133,9 @@ Each scoped token carries an app-supplied `{repository, operation}` label that t
 `git_askpass_prompt` payload forwards as `context` (null for an unlabelled token), so
 the dialog shows provenance apart from Git's own, hook-influenceable prompt text.[^askpass]
 
-Background fetch deliberately bypasses the Gitty mutation lock and read deadline:
-it moves only `refs/remotes/*` and must not block local writes behind the network.
+Background fetch checks native session identity before its network work. The
+fetch bypasses the Gitty mutation lock and read deadline: it updates tracking
+refs and may auto-follow new tags without blocking local writes behind the network.
 Explicit remote actions still use the lock.[^remote]
 All fetches suppress FETCH_HEAD writes; pull separately pins a random private
 retention ref so concurrent background tracking updates cannot change integration.[^remote]

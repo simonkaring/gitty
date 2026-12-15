@@ -53,6 +53,10 @@ native dialogs, packaged webviews, or other platforms.[^bridge][^e2e]
 | SSH transport | `npm run test:rust` on Unix runs `ssh_tests`, which substitute a shell double for the `ssh` client | Quoting, remote environment and stdin framing through a real shell; no authentication, host keys, network, Windows client or real remote host. Use the connect form's **Test connection** (`ssh_test`) for a real host and record its scope. |
 | Packaged desktop | Build and exercise on the target platform using the development guide's procedures | Native GUI, authentication, process cleanup, and installation require their own observations. |
 
+The [interactive rebase fixtures](../../crates/gitty-core/src/operation_tests.rs)
+require a working Python 3 editor helper (`python` on Windows, `python3` on
+Unix). A successful socket prompt tests the mock, not a packaged editor.
+
 Commands and test scope come from the package scripts, development guide, and Rust
 fixtures.[^scripts][^development][^rust-tests][^wsl-tests][^ssh-tests] A host test pass does not
 establish Windows/WSL/Linux runtime support or signed-artifact readiness.
