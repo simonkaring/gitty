@@ -20,6 +20,14 @@ npm run check:rust              # Cargo check (build the frontend first)
 
 `src-tauri/tauri.conf.json` sets the app identity, window limits, a restrictive CSP (including Gravatar images when enabled), and platform icons. `app-icon.svg` is the editable source; regenerate assets with `npm run tauri -- icon app-icon.svg --output src-tauri/icons`. The titlebar mark in `src/components/AppMark.tsx` mirrors its branch geometry, so update both together. Pushing a `v*` tag that points at a commit on `main` runs `.github/workflows/release.yml`, which builds unsigned Windows, macOS (arm64 and x64), and Linux bundles into a draft GitHub release. Signed Windows installers and a notarized macOS DMG must be built, verified, and tested on their target platforms before treating the bundles as release-ready. No signing secrets belong in this repository.
 
+The draft release gate checks ancestry and requires `v` plus the exact version
+in the frontend, Tauri config and desktop Cargo manifest. Run
+`python3 scripts/check-release.py v0.1.0` with the intended tag (Python 3.11+).
+Actions are pinned by commit; verify the upstream tag, peeling annotated tags
+to commits, when updating them. High or critical npm advisories block the
+draft. Builds use `npm ci` and locked Cargo resolution; the separate CLI
+packager also builds with `--locked`. These checks do not sign artifacts.
+
 ## Checks
 
 ```sh
@@ -33,12 +41,17 @@ npm run test:rust               # Real temporary repository integration tests
 cargo fmt --all -- --check
 npm run check:headless           # Engine + CLI only; no frontend/display required
 npm run test:headless
+node scripts/check-local-recovery.mjs # Disposable restart/preview design proof
 npm run test:e2e                 # Rendered browser + isolated real Git
 ```
 
 The interactive rebase tests use a Python 3 mock editor. Make sure `python`
 on Windows or `python3` on Unix launches a working interpreter on `PATH`.
 A Windows Store execution alias alone can cause an editor prompt timeout.
+
+On Windows the npm Rust test commands isolate global and system Git configuration
+for their child processes. Tests for protected config supply their own selectors.
+Use direct Cargo invocation when deliberately testing inherited configuration.
 
 For slow desktop operations, set `$env:GITTY_TRACE_PROCESS="1"` in PowerShell
 before `npm run desktop`. The terminal prints each captured process's launch and

@@ -40,13 +40,14 @@ fn cli_askpass_helper_roundtrips_secret_without_logging_it() {
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        // A cloned socket can be inherited by another child spawned on Windows.
+        let mut reader = BufReader::new(&stream);
         let mut token = String::new();
         let mut prompt = String::new();
         reader.read_line(&mut token).unwrap();
         reader.read_line(&mut prompt).unwrap();
-        assert_eq!(token, "scoped-token\n");
-        assert_eq!(prompt, "Password prompt\n");
+        assert!(token == "scoped-token\n", "unexpected askpass token");
+        assert!(prompt == "Password prompt\n", "unexpected askpass prompt");
         stream.write_all(b"1secret-value \n").unwrap();
     });
 
@@ -59,13 +60,14 @@ fn cli_askpass_helper_roundtrips_secret_without_logging_it() {
     server.join().unwrap();
     assert!(
         output.status.success(),
-        "status={}, stdout={:?}, stderr={}",
-        output.status,
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr)
+        "askpass exited with {}",
+        output.status
     );
-    assert_eq!(output.stdout, b"secret-value \n");
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("secret-value"));
+    assert!(
+        output.stdout == b"secret-value \n",
+        "unexpected askpass output"
+    );
+    assert!(output.stderr.is_empty(), "askpass wrote to stderr");
 }
 
 #[test]

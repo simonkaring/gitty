@@ -88,18 +88,18 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut reader = BufReader::new(&stream);
             let mut token = String::new();
             let mut prompt = String::new();
             reader.read_line(&mut token).unwrap();
             reader.read_line(&mut prompt).unwrap();
-            assert_eq!(token, "scoped-token\n");
-            assert_eq!(prompt, "Password prompt\n");
+            assert!(token == "scoped-token\n", "unexpected askpass token");
+            assert!(prompt == "Password prompt\n", "unexpected askpass prompt");
             stream.write_all(b"1secret-value \n").unwrap();
         });
         let mut output = Vec::new();
         run_askpass("Password prompt", port, "scoped-token", &mut output).unwrap();
-        assert_eq!(output, b"secret-value \n");
+        assert!(output == b"secret-value \n", "unexpected askpass output");
         server.join().unwrap();
     }
 }
