@@ -23,7 +23,7 @@ describe('write lifecycle', () => {
     const invoke = vi.fn().mockRejectedValue({ code: 'staleDiff', message: 'Refresh the preview and select again.' }) as typeof native;
     const reload = vi.fn().mockRejectedValue(new Error('Refresh unavailable'));
     const outcome = await writeAndRefresh('s', { kind: 'stage_hunk', path: 'file', hunkIndex: 0, fingerprint: 'old' }, reload, () => true, invoke);
-    expect(outcome).toEqual({ error: 'Refresh the preview and select again.', refreshError: 'Refresh unavailable' });
+    expect(outcome).toEqual({ error: 'Refresh the preview and select again.', errorCode: 'staleDiff', refreshError: 'Refresh unavailable' });
     expect(invoke).toHaveBeenCalledOnce(); expect(reload).toHaveBeenCalledOnce();
   });
   it.each([-1, 0.5, NaN, Infinity])('rejects invalid hunk index %s before IPC', async hunkIndex => {
@@ -68,7 +68,7 @@ describe('write lifecycle', () => {
     const invoke = vi.fn(async () => { calls.push('write'); throw { code: 'commit_failed', message: 'Hook failed after updating HEAD' }; }) as typeof native;
     const outcome = await writeAndRefresh('s', { kind: 'commit', message: 'A commit' }, async () => { calls.push('refresh'); }, () => true, invoke);
     expect(calls).toEqual(['write', 'refresh']);
-    expect(outcome).toEqual({ error: 'Hook failed after updating HEAD' });
+    expect(outcome).toEqual({ error: 'Hook failed after updating HEAD', errorCode: 'commit_failed' });
     expect(invoke).toHaveBeenCalledExactlyOnceWith('repository_create_commit', { handle: 's', message: 'A commit' });
   });
   it('pins a commit to the reviewed staged changes when the status provides them', async () => {
@@ -111,8 +111,8 @@ describe('write lifecycle', () => {
     expect(seen).toEqual([{ oid: 'new' }]);
     expect(confirmed).toEqual({ oid: 'new', refreshError: 'Refresh unavailable' });
     const refused = await writeAndRefresh('s', mutation, reload, () => true, vi.fn().mockRejectedValue({ code: 'pushedCommit', message: 'Already pushed' }) as typeof native);
-    expect(seen[1]).toEqual({ error: 'Already pushed' });
-    expect(refused).toEqual({ error: 'Already pushed', refreshError: 'Refresh unavailable' });
+    expect(seen[1]).toEqual({ error: 'Already pushed', errorCode: 'pushedCommit' });
+    expect(refused).toEqual({ error: 'Already pushed', errorCode: 'pushedCommit', refreshError: 'Refresh unavailable' });
     expect(refused.oid).toBeUndefined();
   });
   it('passes selected identity only to commit and amend requests', async () => {
@@ -128,7 +128,7 @@ describe('write lifecycle', () => {
     const invoke = vi.fn().mockRejectedValue({ code: 'staleOperation', message: 'HEAD changed.' }) as typeof native;
     const reload = vi.fn().mockResolvedValue(undefined);
     const outcome = await writeAndRefresh('s', { kind: 'amend', message: 'Reworded', expectedHead: 'old', expectedHeadRef: null, expectedStatusFingerprint: 'status' }, reload, () => true, invoke);
-    expect(outcome).toEqual({ error: 'HEAD changed.' });
+    expect(outcome).toEqual({ error: 'HEAD changed.', errorCode: 'staleOperation' });
     expect(invoke).toHaveBeenCalledOnce(); expect(reload).toHaveBeenCalledOnce();
   });
   it('does not refresh or publish a late response into another session', async () => {

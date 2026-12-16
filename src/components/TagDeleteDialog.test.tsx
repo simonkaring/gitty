@@ -40,3 +40,35 @@ it('deletes on origin first, then retries only the local tag after a partial fai
     expect(onComplete).toHaveBeenCalledWith('Deleted tag v1.');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('requires a new review after an unverified origin deletion, while allowing an explicit local-only deletion', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const onRemoteWrite = vi.fn().mockRejectedValue({ code: 'mutationUnverified', message: 'Outcome unknown' });
+  const onWrite = vi.fn().mockResolvedValue(undefined);
+  const onComplete = vi.fn();
+  const render = () => <TagDeleteDialog handle="h" tag={tag} hasOrigin busy={false} onRemoteWrite={onRemoteWrite} onWrite={onWrite} onClose={vi.fn()} onComplete={onComplete} />;
+  const checkbox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const deleteButton = () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Delete tag')!;
+  try {
+    await act(async () => root.render(render()));
+    await act(async () => checkbox().click());
+    await act(async () => deleteButton().click());
+    expect(onRemoteWrite).toHaveBeenCalledTimes(1);
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(deleteButton().disabled).toBe(true);
+    expect(host.textContent).toContain('close and reopen');
+    await act(async () => deleteButton().click());
+    expect(onRemoteWrite).toHaveBeenCalledTimes(1);
+    await act(async () => checkbox().click());
+    expect(checkbox().disabled).toBe(true);
+    expect(deleteButton().disabled).toBe(false);
+    await act(async () => deleteButton().click());
+    expect(onRemoteWrite).toHaveBeenCalledTimes(1);
+    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith('Deleted tag v1.');
+    await act(async () => root.render(null));
+    await act(async () => root.render(render()));
+    expect(checkbox().disabled).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});

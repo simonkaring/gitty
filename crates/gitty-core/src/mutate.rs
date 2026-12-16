@@ -10,7 +10,7 @@ use crate::{
     process::{self, args, Output, CHECK_TIMEOUT, MUTATION_TIMEOUT},
     repository::{index_fingerprint, validate_path, Repository},
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, process::Command};
 
 /// Paths and messages are fed to Git on stdin, never as command-line arguments:
 /// Windows caps a whole command line at ~32767 UTF-16 units and Unix caps both
@@ -177,6 +177,26 @@ fn unverified(e: Error) -> Error {
         | "internalEnv" => e,
         _ => Error::new("mutationUnverified", format!("{} {UNVERIFIED}", e.message)),
     }
+}
+
+fn run_write(
+    mut command: Command,
+    args: &[String],
+    input: &[u8],
+    max_input: usize,
+) -> Result<Output> {
+    process::logged(args, input, || {
+        let stdin = process::input_stdio(input, max_input)?;
+        let output =
+            process::run_with_stdin(&mut command, MUTATION_TIMEOUT, stdin).map_err(unverified)?;
+        if output.code.is_none() {
+            return Err(Error::new(
+                "mutationUnverified",
+                format!("Git was terminated by a signal. {UNVERIFIED}"),
+            ));
+        }
+        Ok(output)
+    })
 }
 
 fn git_dir_names(stdout: &[u8]) -> Result<HashSet<String>> {
@@ -425,10 +445,7 @@ impl Repository {
             ));
         }
         let command = process::git_mutation_command_with_env(self.location(), a, &vars)?;
-        process::logged(a, input, || {
-            process::run_with_input_for(command, input, MUTATION_TIMEOUT, max_input)
-        })
-        .map_err(unverified)
+        run_write(command, a, input, max_input)
     }
     fn write_commit(
         &self,
@@ -451,15 +468,7 @@ impl Repository {
             ]);
         }
         let command = process::git_commit_command(self.location(), args, &vars)?;
-        process::logged(args, message.as_bytes(), || {
-            process::run_with_input_for(
-                command,
-                message.as_bytes(),
-                MUTATION_TIMEOUT,
-                MAX_MESSAGE_BYTES,
-            )
-        })
-        .map_err(unverified)
+        run_write(command, args, message.as_bytes(), MAX_MESSAGE_BYTES)
     }
     /// `--pathspec-from-file=-` with **empty** input means every file to Git, which
     /// is exactly what this backend must never do. `prepare` already guarantees a
@@ -932,6 +941,30 @@ fn classify_discard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_directory_listing_rejects_malformed_encoding_even_after_valid_entries() {
+        let valid = b"/work/.git/HEAD\0/work/.git/index.lock\0";
+        assert_eq!(
+            git_dir_names(valid).unwrap(),
+            HashSet::from(["HEAD".into(), "index.lock".into()])
+        );
+        for malformed in [
+            b"/work/.git/\xff\0".as_slice(),
+            b"/work/.git/\xc0\x80\0",
+            b"/work/.git/\xed\xa0\x80\0",
+            b"/work/.git/\xe2\x82",
+        ] {
+            let mut listing = valid.to_vec();
+            listing.extend_from_slice(malformed);
+            assert_eq!(
+                git_dir_names(&listing).unwrap_err().code,
+                "unsupportedEncoding",
+                "{listing:?}"
+            );
+        }
+    }
+
     #[test]
     fn mutation_paths_reject_escapes_and_implicit_whole_tree_requests() {
         for rejected in [
@@ -998,6 +1031,28 @@ mod tests {
             unverified(Error::new("processStart", "git not found")).code,
             "processStart"
         );
+    }
+
+    #[test]
+    fn write_input_and_launch_failures_keep_their_original_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = || Command::new(dir.path().join("missing-executable"));
+        let input_error = run_write(missing(), &[], b"too much", 0).err().unwrap();
+        assert_eq!(input_error.code, "inputLimit");
+        assert_eq!(
+            run_write(missing(), &[], &[], 0).err().unwrap().code,
+            "processStart"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_terminated_by_signal_requires_reconciliation() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "kill -TERM $$"]);
+        let error = run_write(command, &[], &[], 0).err().unwrap();
+        assert_eq!(error.code, "mutationUnverified");
+        assert!(error.message.contains("Refresh and check the status"));
     }
     #[test]
     fn reported_output_prefers_git_text_and_is_bounded() {

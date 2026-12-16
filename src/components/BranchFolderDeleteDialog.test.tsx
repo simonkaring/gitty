@@ -51,3 +51,24 @@ it('reviews folder branches, skips the current branch, and force-deletes only re
     await act(async () => { root.unmount(); });
   }
 });
+
+it('redacts the reviewed push destination and submits the exact URL pin for origin deletion', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', ''); } });
+  const pushUrl = 'https://review-user:review-password@example.test/repo.git?token=review-token';
+  nativeCall.mockResolvedValue([{ name: 'origin', pushUrl }]);
+  const onDelete = vi.fn().mockResolvedValue({ result: { branches: [] } });
+  const folder = { kind: 'origin' as const, path: 'feat' };
+  const targets = { entries: [{ branch: 'feat/merged', originOid: 'origin-tip' }], skipped: [] };
+  const host = document.createElement('div'); const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<BranchFolderDeleteDialog state={state} folder={folder} scope="origin" targets={targets} onClose={() => {}} onComplete={() => {}} onDelete={onDelete} />); });
+    expect(host.textContent).toContain('https://[redacted]@example.test/repo.git?[redacted]');
+    expect(host.textContent).not.toMatch(/review-user|review-password|review-token/);
+    const confirm = [...host.querySelectorAll('button')].find(button => button.textContent === 'Confirm origin deletion of 1 branch');
+    await act(async () => { confirm!.click(); });
+    expect(onDelete.mock.calls[0][0]).toMatchObject({ deleteOrigin: true, expectedPushUrl: pushUrl, branches: [{ branch: 'feat/merged', expectedOriginOid: 'origin-tip' }] });
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});

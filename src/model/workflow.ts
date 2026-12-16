@@ -2,7 +2,7 @@ import { errorMessage, native, statusGroups } from './native';
 import { repositoryStorageKey } from './ssh';
 import type { CreateCommitResult, RepositoryMutation, RepositorySession, StatusEntry } from './repository';
 
-export interface MutationOutcome { oid?: string; error?: string; refreshError?: string; superseded?: boolean }
+export interface MutationOutcome { oid?: string; error?: string; errorCode?: string; refreshError?: string; superseded?: boolean }
 /** The shared write+refresh lifecycle: one attempt only (even a failed write can have
  * changed the index or HEAD), always reload, and a superseded tab discards its result. */
 export async function attemptAndRefresh<T, O extends MutationOutcome = MutationOutcome>(
@@ -13,7 +13,10 @@ export async function attemptAndRefresh<T, O extends MutationOutcome = MutationO
   outcome: O = {} as O,
 ): Promise<O> {
   if (!current()) return { superseded: true } as O;
-  try { record(outcome, await attempt()); } catch (error) { outcome.error = errorMessage(error); }
+  try { record(outcome, await attempt()); } catch (error) {
+    outcome.error = errorMessage(error);
+    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') outcome.errorCode = error.code;
+  }
   if (!current()) return { ...outcome, superseded: true } as O;
   try { await reload({ ...outcome }); } catch (error) { outcome.refreshError = errorMessage(error); }
   return current() ? outcome : ({ ...outcome, superseded: true } as O);

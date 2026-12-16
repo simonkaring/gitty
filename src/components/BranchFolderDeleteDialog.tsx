@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { scrubUrls } from '../model/activity';
 import { native, errorMessage } from '../model/native';
 import { branchBatchDeleteRequest, folderLabel, MAX_BATCH_BRANCHES, type BranchDeleteScope, type BranchFolder, type FolderDeleteTargets } from '../model/branchDelete';
 import type { BranchBatchDeleteExecution, BranchBatchDeleteOutcome, BranchBatchDeleteRequest, BranchBatchDeleteResult, BranchDeleteTargetResult } from '../model/operations';
@@ -102,7 +103,7 @@ export function BranchFolderDeleteDialog({ state, folder, scope, targets, onClos
     <dl className="branch-delete-review">
       <dt>Folder</dt><dd><code>{folderLabel(folder)}</code></dd>
       <dt>Scope</dt><dd>{scopeLabel}</dd>
-      {includesOrigin && <><dt>Push destination</dt><dd>{pushUrl || 'Reading configured push URL…'}</dd></>}
+      {includesOrigin && <><dt>Push destination</dt><dd>{pushUrl ? scrubUrls(pushUrl, true) : 'Reading configured push URL…'}</dd></>}
       <dt>HEAD</dt><dd><code>{reviewedState.session.headRef ?? 'detached HEAD'}</code> · <code>{reviewedState.session.head ?? 'unborn'}</code></dd>
     </dl>
     {!attempted && <section aria-label="Branches to delete" className="branch-delete-outcomes"><strong>Branches to delete</strong><ul className="branch-folder-list">

@@ -735,6 +735,9 @@ targeted conflict resolutions have the additional contract documented below.
   copied entries. Raw diff gitlink modes also refuse submodules, whose nested edits
   are not covered by the parent status fingerprint. Restore explicitly disables
   recursion regardless of user configuration. Unmerged paths and operations in progress are refused as for stage.
+  This preflight cannot exclude external edits after the status check. In
+  particular a replacement directory at an explicitly selected untracked path
+  can be cleaned recursively. There is no automatic recovery journal.
   Restore runs before clean. A failure part-way through the clean batches leaves earlier
   batches applied, so clients re-read status after any outcome. There is no whole-tree
   form and `paths` must be explicit.
@@ -1019,6 +1022,19 @@ exactly-full final page is reported truncated); Bitbucket when the envelope has 
   named upstream (`feature` tracking `origin/main`) returns `upstreamNameDiffers`
   and pushes nothing; Publish names the destination explicitly. Git's
   `push.default=simple` refuses the same push.
+- Branch and tag pushes (including tag deletion) return `pushRejected` for
+  an explicit rejected status on the destination. A lost reply, remote
+  failure or otherwise indeterminate delivery returns `mutationUnverified`.
+  The caller must not replay the push automatically. The single non-mirror
+  push destination is rechecked after credential setup, including after any
+  dry-run probes. Before a real push after probing, Gitty rechecks native
+  session identity and the source branch tip, if applicable. Empty,
+  multiline and CR-containing push URLs are refused.
+  Success requires a matching Git `To` header (allowing Git's userinfo
+  redaction) and a positive porcelain status for the requested destination.
+  Inspect the exact ref
+  with `git ls-remote --refs` at the original push endpoint, which may differ
+  from the fetch endpoint. A local tracking ref does not settle the outcome.
 - The TUI's separate reviewed sync path compares the local branch, upstream
   and resolved URL as applicable under the mutation lock. It only integrates
   fast-forwards. A push error without an exact ref rejection is unverified;
@@ -1030,16 +1046,16 @@ exactly-full final page is reported truncated); Bitbucket when the envelope has 
   origin deletion in `repository_delete_branch(es)`) to a single canonical
   HTTPS push URL on GitHub.com, GitLab.com or `dev.azure.com` (an Azure
   `org@` user name is dropped for the header scope). When a connected account
-  of that provider exists, the push first runs with normal Git authentication
-  and no prompts. Only when it fails with an authentication error and no
-  porcelain ref status (so nothing reached the remote and no pre-push hook ran)
+  of that provider exists, a `push --dry-run --no-verify` first tries normal
+  Git authentication without prompts, omitting `--set-upstream`. Only when
+  this probe fails with an authentication error and no porcelain ref status
   is each account tried with `push --dry-run --no-verify`, a GitHub account
   whose cached no-reply address matches the effective `user.email` first;
   tokens are read one account at a time. The first account that reaches ref
   negotiation (the provider requires write access for it) performs the real
   push, and the action output ends with
   `Signed in with connected account <name> (<Provider>).`. When none does, or
-  account metadata cannot be read, the push runs again with normal
+  account metadata cannot be read, the one real push uses normal
   interactive authentication, and its output or error ends with one
   `Connected account <name> (<Provider>) couldn't push here: <reason>.` line
   per tried account. The reason is classified from the dry run's stderr
@@ -1203,8 +1219,11 @@ attempted for a branch whose local outcome is not `deleted`. Remaining origin
 targets are rechecked, then deleted in one non-atomic `git push --porcelain`
 with one `--force-with-lease=refs/heads/<name>:<oid>` and `:refs/heads/<name>`
 per branch. Each branch's origin status comes from its porcelain line (`-`
-deleted, `!` refused); a failed push with no line for a branch reports the push
-error for it. Tracking-ref cleanup follows the single-branch rule. The result is
+deleted, `!` with an explicit rejection refused). Missing confirmation on a
+failed push or a remote failure leaves that branch unverified. Tracking-ref
+cleanup follows the single-branch rule. Ambiguous, duplicate or incomplete
+sets of status rows cannot authorize cleanup. Older Git may omit `Done`
+on failure; the full set and a failure row are required then. The result is
 `{branches: [{branch, local, origin}]}` using the single-branch target outcome
 shape. Nothing is rolled back or retried automatically.
 
@@ -1215,7 +1234,8 @@ shape. Nothing is rolled back or retried automatically.
 to. Under the mutation lock the tag name is validated, the tag must still peel
 to `expectedOid` (`staleOperation` otherwise), and the remote must be a
 non-mirror with one push URL. Push uses `SAFE_PUSH` with the single refspec
-`refs/tags/<tag>:refs/tags/<tag>`; `--no-force` refuses replacing a different
+`<validated unpeeled object ID>:refs/tags/<tag>`; the object is pinned across
+credential probes and `--no-force` refuses replacing a different
 remote tag. Delete pushes `:refs/tags/<tag>` with
 `--force-with-lease=refs/tags/<tag>:<local tag object>`, so a missing or
 different remote tag is kept. Both use push credentials and askpass like branch
@@ -1224,6 +1244,10 @@ that deletes the local tag with `update-ref -d` against its resolved object;
 it is allowed with working changes. The tag dialog deletes on origin first
 (the lease needs the local tag). If local deletion then fails, it reports the
 origin success and unticks origin so a retry deletes only the local tag.
+Confirmed origin success also survives a failed refresh.
+An unverified origin deletion blocks a second remote attempt in that dialog.
+Explicitly untick origin for local-only deletion, or check origin and reopen
+the dialog to review a new remote attempt.
 
 ### Operation safety and semantics
 

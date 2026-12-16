@@ -103,8 +103,8 @@ packaged GUI behavior still need runtime verification.[^contract][^wsl-tests]
 Git authentication and provider API accounts are separate except for explicitly
 selected account-based native HTTPS clones, which use operation-local, URL-scoped
 authorization without helper fallback, and native HTTPS pushes to supported cloud
-providers, where a connected account is tried only after normal Git
-authentication failed to sign in without prompts. WSL account-based cloning is refused;
+providers, where a connected account is tried only after a normal Git
+dry run failed to sign in without prompts. WSL account-based cloning is refused;
 URL clones, fetch/pull and all WSL/SSH pushes retain normal Git authentication.[^provider-repositories]
 WSL retains its
 distribution credential helpers; bundled native GCM is not injected there.

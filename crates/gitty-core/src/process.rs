@@ -1009,7 +1009,11 @@ pub fn run_for(mut command: Command, timeout: Duration) -> Result<Output> {
 fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Output> {
     run_with_stdin(command, timeout, Stdio::null())
 }
-fn run_with_stdin(command: &mut Command, timeout: Duration, stdin: Stdio) -> Result<Output> {
+pub(crate) fn run_with_stdin(
+    command: &mut Command,
+    timeout: Duration,
+    stdin: Stdio,
+) -> Result<Output> {
     run_with_stdin_budget(command, timeout, PROMPT_OVERALL_TIMEOUT, stdin)
 }
 fn run_with_stdin_budget(

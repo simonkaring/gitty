@@ -39,7 +39,7 @@ import { commitGraphCommand } from '../model/commitGraph';
 
 const GROUP_TONE = { staged: 'green', unstaged: 'amber', untracked: 'accent', conflict: 'red' } as const;
 
-const writeFailure = (outcome: { error?: string; refreshError?: string }) => new Error([outcome.error, outcome.refreshError && `Refresh failed: ${outcome.refreshError}. Further writes are blocked until refresh succeeds.`].filter(Boolean).join('\n'));
+const writeFailure = (outcome: MutationOutcome) => Object.assign(new Error([outcome.error, outcome.refreshError && `Refresh failed: ${outcome.refreshError}. Further writes are blocked until refresh succeeds.`].filter(Boolean).join('\n')), outcome.errorCode ? { code: outcome.errorCode } : {});
 
 export interface RepositoryPaneProps {
   tabId: string;
@@ -460,7 +460,7 @@ export function RepositoryPane({ paletteOpen = false, onOpenPalette = () => {}, 
         else setFetchStatus(previous => previous.kind === 'fetching' ? { kind: 'idle' } : previous);
       }
       if (outcome.refreshError) setBlocked(true);
-      if (outcome.error || outcome.refreshError) throw writeFailure(outcome);
+      if (outcome.error || outcome.refreshError) throw Object.assign(writeFailure(outcome), { writeSucceeded: !outcome.error });
       return outcome.output ?? '';
     } catch (e) {
       // A stash/publish dialog can close while its write continues. Keep errors

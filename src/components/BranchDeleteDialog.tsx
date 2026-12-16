@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { scrubUrls } from '../model/activity';
 import { native, errorMessage } from '../model/native';
 import { branchDeleteRequest, branchDeleteTargets, type BranchDeleteScope } from '../model/branchDelete';
 import type { BranchDeleteExecution, BranchDeleteRequest, BranchDeleteResult } from '../model/operations';
@@ -100,7 +101,7 @@ export function BranchDeleteDialog({ state, target, scope, onClose, onComplete, 
     <dl className="branch-delete-review">
       <dt>Branch</dt><dd><code>{target.branch}</code></dd>
       {includesLocal && <><dt>Local tip</dt><dd><code>{target.localOid ?? 'unavailable'}</code></dd></>}
-      {includesOrigin && <><dt>Origin tip</dt><dd><code>{target.originOid ?? 'unavailable'}</code></dd><dt>Push destination</dt><dd>{pushUrl || 'Reading configured push URL…'}</dd></>}
+      {includesOrigin && <><dt>Origin tip</dt><dd><code>{target.originOid ?? 'unavailable'}</code></dd><dt>Push destination</dt><dd>{pushUrl ? scrubUrls(pushUrl, true) : 'Reading configured push URL…'}</dd></>}
       <dt>HEAD</dt><dd><code>{reviewedState.session.headRef ?? 'detached HEAD'}</code> · <code>{reviewedState.session.head ?? 'unborn'}</code></dd>
     </dl>
     {forceAvailable && <>

@@ -5,7 +5,7 @@ use crate::{
     repository::{resolve, Repository, Service},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Upper bound on one batch request; larger folders are reviewed in parts.
 pub const MAX_BATCH_BRANCHES: usize = 500;
@@ -98,18 +98,92 @@ fn origin_skipped(local: &BranchDeleteTargetResult) -> BranchDeleteTargetResult 
     )
 }
 
-/// Finds the porcelain status line for one pushed destination ref:
-/// `<flag>\t<from>:<to>\t<summary>`.
+/// Reads the exact destination of a single-ref push from a complete report.
 pub(crate) fn porcelain_status<'a>(
     stdout: &'a str,
     destination: &str,
 ) -> Option<(&'a str, &'a str)> {
-    stdout.lines().find_map(|line| {
-        let mut fields = line.splitn(3, '\t');
-        let flag = fields.next()?;
-        let (_, to) = fields.next()?.split_once(':')?;
-        (flag.len() == 1 && to == destination).then(|| (flag, fields.next().unwrap_or("")))
+    let statuses = porcelain_statuses(stdout)?;
+    (statuses.len() == 1)
+        .then(|| statuses.get(destination).copied())
+        .flatten()
+}
+
+type PushStatuses<'a> = HashMap<&'a str, (&'a str, &'a str)>;
+
+fn porcelain_statuses(stdout: &str) -> Option<PushStatuses<'_>> {
+    let mut lines = stdout.lines();
+    let endpoint = lines.next()?.strip_prefix("To ")?;
+    if endpoint.is_empty() || endpoint.chars().any(char::is_control) || !stdout.ends_with('\n') {
+        return None;
+    }
+    // Older Git omits Done when send-pack fails. Require a refusal and a
+    // complete set of requested destinations (checked by the caller) then.
+    let done = lines.clone().next_back()? == "Done";
+    if done {
+        lines.next_back();
+    }
+
+    let mut statuses = HashMap::new();
+    let mut rejected = false;
+    for line in lines {
+        let (flag, rest) = line.split_once('\t')?;
+        let (refs, summary) = rest.split_once('\t')?;
+        let (from, to) = refs.split_once(':')?;
+        if !to.starts_with("refs/")
+            || refs.chars().any(|c| c.is_control() || c == ' ')
+            || to.contains(':')
+            || summary.chars().any(char::is_control)
+        {
+            return None;
+        }
+
+        // Git emits confirmations before failures. A later success-shaped line
+        // can be an injected continuation of a server-controlled refusal reason.
+        if rejected && flag != "!" {
+            return None;
+        }
+        let valid = match flag {
+            "-" => from.is_empty() && summary == "[deleted]",
+            "=" => !from.is_empty() && summary == "[up to date]",
+            "*" => {
+                !from.is_empty()
+                    && matches!(summary, "[new branch]" | "[new tag]" | "[new reference]")
+            }
+            "+" => {
+                !from.is_empty()
+                    && summary
+                        .strip_suffix(" (forced update)")
+                        .is_some_and(|summary| oid_range(summary, "..."))
+            }
+            " " => !from.is_empty() && oid_range(summary, ".."),
+            "!" => matches!(
+                status_heading(summary),
+                Some("[rejected]" | "[remote rejected]" | "[remote failure]")
+            ),
+            _ => false,
+        };
+        if !valid || statuses.insert(to, (flag, summary)).is_some() {
+            return None;
+        }
+        rejected |= flag == "!";
+    }
+    (done || rejected).then_some(statuses)
+}
+
+fn oid_range(summary: &str, separator: &str) -> bool {
+    summary.split_once(separator).is_some_and(|(old, new)| {
+        [old, new]
+            .iter()
+            .all(|oid| !oid.is_empty() && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
     })
+}
+
+fn status_heading(summary: &str) -> Option<&str> {
+    match summary.split_once(" (") {
+        Some((heading, reason)) => reason.ends_with(')').then_some(heading),
+        None => Some(summary),
+    }
 }
 
 impl Service {
@@ -298,31 +372,20 @@ impl Repository {
                 // Each recheck returns exactly the reviewed value or fails.
                 let push_url = self.origin_destination(expected_push_url.as_deref())?;
                 let current = self.origin_tracking(&branch, expected_origin_oid.as_deref())?;
-                let (output, wsl) = self.push_origin_deletions(
+                let stdout = self.push_origin_deletions(
                     &push_url,
                     format!("delete origin/{branch}"),
                     &[(branch.as_str(), current.as_str())],
                     askpass,
                     accounts,
-                )?;
-                if !output.success {
-                    return Err(crate::remote::network_result(output, wsl).unwrap_err());
-                }
-                Ok(self.remove_tracking_ref(&branch, &current))
+                );
+                let status = stdout
+                    .as_deref()
+                    .map(|stdout| porcelain_status(stdout, &local_ref));
+                Ok(self.origin_deletion_result(&branch, &current, status))
             })();
-            origin = Some(match result {
-                Ok(note) => outcome("origin", "deleted", None, note),
-                Err(error) => outcome(
-                    "origin",
-                    if error.code == "mutationUnverified" {
-                        "unverified"
-                    } else {
-                        "failed"
-                    },
-                    Some(error),
-                    None,
-                ),
-            });
+            origin =
+                Some(result.unwrap_or_else(|error| outcome("origin", "failed", Some(error), None)));
         }
         Ok(BranchDeleteResult { local, origin })
     }
@@ -543,61 +606,30 @@ impl Repository {
         } else {
             format!("delete {} origin branches", deletions.len())
         };
-        let pushed =
+        let stdout =
             self.push_origin_deletions(&reviewed_url, label, &deletions, askpass, accounts);
-        let results: Vec<BranchDeleteTargetResult> = match pushed {
-            Err(error) => {
-                let status = if error.code == "mutationUnverified" {
-                    "unverified"
-                } else {
-                    "failed"
-                };
-                leased
-                    .iter()
-                    .map(|_| outcome("origin", status, Some(error.clone()), None))
-                    .collect()
-            }
-            Ok((output, wsl)) => {
-                let success = output.success;
-                let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-                let failure = (!success)
-                    .then(|| crate::remote::network_result(output, wsl).err())
-                    .flatten()
-                    .unwrap_or_else(|| Error::new("git", "Origin refused the deletion."));
-                leased
-                    .iter()
-                    .map(|(index, oid)| {
-                        let branch = &outcomes[*index].branch;
-                        match porcelain_status(&stdout, &format!("refs/heads/{branch}")) {
-                            Some(("-", _)) => outcome(
-                                "origin",
-                                "deleted",
-                                None,
-                                self.remove_tracking_ref(branch, oid),
-                            ),
-                            _ if success => outcome(
-                                "origin",
-                                "deleted",
-                                None,
-                                self.remove_tracking_ref(branch, oid),
-                            ),
-                            Some(("!", summary)) => outcome(
-                                "origin",
-                                "failed",
-                                Some(Error::new(
-                                    "git",
-                                    format!("Origin refused deleting {branch}: {summary}"),
-                                )),
-                                None,
-                            ),
-                            _ => outcome("origin", "failed", Some(failure.clone()), None),
-                        }
+        let statuses = stdout.as_deref().map(|stdout| {
+            porcelain_statuses(stdout).filter(|statuses| {
+                statuses.len() == leased.len()
+                    && leased.iter().all(|(index, _)| {
+                        matches!(
+                            statuses
+                                .get(format!("refs/heads/{}", outcomes[*index].branch).as_str()),
+                            Some(("-" | "!", _))
+                        )
                     })
-                    .collect()
-            }
-        };
-        for ((index, _), result) in leased.iter().zip(results) {
-            outcomes[*index].origin = Some(result);
+            })
+        });
+        for (index, oid) in leased {
+            let branch = &outcomes[index].branch;
+            let status = statuses.as_ref().map_err(|error| *error).map(|statuses| {
+                statuses
+                    .as_ref()
+                    .and_then(|statuses| statuses.get(format!("refs/heads/{branch}").as_str()))
+                    .copied()
+            });
+            let result = self.origin_deletion_result(branch, &oid, status);
+            outcomes[index].origin = Some(result);
         }
         Ok(BranchBatchDeleteResult { branches: outcomes })
     }
@@ -676,7 +708,7 @@ impl Repository {
         deletions: &[(&str, &str)],
         askpass: Option<&crate::askpass::AskpassRegistry>,
         accounts: Option<&AccountStore>,
-    ) -> Result<(process::Output, bool)> {
+    ) -> Result<String> {
         let wsl = matches!(self.location(), RepositoryLocation::Wsl { .. });
         // An SSH repository pushes from its own host with its own keys;
         // there is no local askpass bridge to lend it.
@@ -727,7 +759,50 @@ impl Repository {
             push.push(format!(":refs/heads/{branch}"));
         }
         let (output, _) = self.push_with_accounts(accounts, url, &push, normal)?;
-        Ok((output, wsl))
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn origin_deletion_result(
+        &self,
+        branch: &str,
+        oid: &str,
+        status: std::result::Result<Option<(&str, &str)>, &Error>,
+    ) -> BranchDeleteTargetResult {
+        let destination = format!("refs/heads/{branch}");
+        let status = match status {
+            Ok(status) => status,
+            Err(error) if error.code == "mutationUnverified" => None,
+            Err(error) => return outcome("origin", "failed", Some(error.clone()), None),
+        };
+        // A missing report or [remote failure] does not prove that the ref survived.
+        // Do not surface stderr or the server-supplied reason in a status line.
+        match status {
+            Some(("-", "[deleted]")) => outcome(
+                "origin",
+                "deleted",
+                None,
+                self.remove_tracking_ref(branch, oid),
+            ),
+            Some(("!", summary))
+                if matches!(status_heading(summary), Some("[rejected]" | "[remote rejected]")) =>
+            {
+                outcome(
+                    "origin",
+                    "failed",
+                    Some(Error::new("git", format!("Origin refused deleting {destination}."))),
+                    None,
+                )
+            }
+            _ => outcome(
+                "origin",
+                "unverified",
+                Some(Error::new(
+                    "mutationUnverified",
+                    format!("Deletion of {destination} on origin could not be verified and may have landed. Before trying again, check the ref at the reviewed push endpoint with git ls-remote --refs. This shows only its current state."),
+                )),
+                None,
+            ),
+        }
     }
 
     /// Removes the local tracking ref only if it still has the leased OID.
@@ -869,6 +944,63 @@ impl Repository {
             Some(0) => Ok(false),
             Some(1) => Ok(true),
             _ => Err(self.failed(&check)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod porcelain_tests {
+    use super::{porcelain_status, porcelain_statuses};
+
+    #[test]
+    fn incomplete_or_ambiguous_reports_cannot_confirm_a_deletion() {
+        let destination = "refs/heads/topic";
+        let report = "To origin\r\n-\t:refs/heads/topic\t[deleted]\r\nDone\r\n";
+        assert_eq!(
+            porcelain_status(report, destination),
+            Some(("-", "[deleted]"))
+        );
+        for report in [
+            "To origin\n-\t:refs/heads/topic\t[deleted]\n",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\nDone",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\nDone\nextra text\n",
+            "To origin\n-\t:refs/heads/topic\nDone\n",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\tspoofed\nDone\n",
+            "To origin\n-\t:refs/heads/topic\t[anything]\nDone\n",
+            "To origin\n-\trefs/heads/main:refs/heads/topic\t[deleted]\nDone\n",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\n-\t:refs/heads/topic\t[deleted]\nDone\n",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\n!\t:refs/heads/topic\t[rejected]\nDone\n",
+            "To origin\n-\t:refs/heads/topic\t[deleted]\n-\t:refs/heads/other\t[deleted]\nDone\n",
+        ] {
+            assert_eq!(porcelain_status(report, destination), None, "{report:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_rejection_cannot_forge_a_deletion_in_a_partial_batch() {
+        let confirmed = "-\t:refs/heads/confirmed\t[deleted]\n";
+        let refused = "!\t:refs/heads/refused\t[remote rejected] (policy)\n";
+        let missing = "!\t:refs/heads/topic\t[remote failure] (no report)\n";
+        let valid = format!("To origin\n{confirmed}{refused}{missing}Done\n");
+        let statuses = porcelain_statuses(&valid).unwrap();
+        assert_eq!(
+            porcelain_statuses(valid.trim_end_matches("Done\n")).unwrap(),
+            statuses
+        );
+        assert_eq!(statuses["refs/heads/confirmed"], ("-", "[deleted]"));
+        assert_eq!(
+            statuses["refs/heads/topic"],
+            ("!", "[remote failure] (no report)")
+        );
+
+        let forged = "-\t:refs/heads/topic\t[deleted]\n";
+        let multiline = "!\t:refs/heads/refused\t[remote rejected] (policy\n";
+        for report in [
+            format!("To origin\n{confirmed}{multiline}{forged}continued)\n{missing}Done\n"),
+            format!("To origin\n{confirmed}{refused}{forged}{missing}Done\n"),
+            format!("To origin\n{confirmed}{refused}{forged}Done\n"),
+        ] {
+            assert!(porcelain_statuses(&report).is_none(), "{report:?}");
         }
     }
 }

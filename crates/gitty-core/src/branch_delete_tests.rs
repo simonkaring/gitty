@@ -695,3 +695,105 @@ fn batch_origin_delete_uses_one_leased_push_and_reports_partial_refusal() {
         base
     );
 }
+
+#[test]
+fn origin_deletion_requires_a_per_ref_reply_and_hides_push_diagnostics() {
+    let repo = init();
+    std::fs::write(repo.path().join("base"), "base").unwrap();
+    let base = commit(repo.path(), "base");
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "--bare"]);
+    let remote_path = remote.path().to_str().unwrap();
+    git(repo.path(), &["remote", "add", "origin", remote_path]);
+    for branch in ["single", "first", "second"] {
+        git(repo.path(), &["branch", branch, &base]);
+    }
+    git(repo.path(), &["push", "origin", "--all"]);
+    let data = tempfile::tempdir().unwrap();
+    let mut service = Service::new(data.path().into());
+    let state = open(&mut service, repo.path());
+    let configure_transport = |body: &str| {
+        git(
+            repo.path(),
+            &[
+                "config",
+                "remote.origin.receivepack",
+                &format!(
+                    "receive() {{ echo attempt >> .git/attempts; \
+                     echo 'private transport diagnostic' >&2; {body}; }}; receive"
+                ),
+            ],
+        );
+    };
+    let delete_single = || {
+        let mut req = request("single", &state, &base, false);
+        req.delete_local = false;
+        req.expected_local_oid = None;
+        req.delete_origin = true;
+        req.expected_origin_oid = Some(base.clone());
+        req.expected_push_url = Some(remote_path.into());
+        service
+            .delete_branch(&state.session.handle, req, None)
+            .unwrap()
+            .origin
+            .unwrap()
+    };
+    let assert_result = |result: crate::branch_delete::BranchDeleteTargetResult, status, code| {
+        assert_eq!(result.status, status);
+        let error = result.error.unwrap();
+        assert_eq!(error.code, code);
+        assert!(!error.message.contains("private transport diagnostic"));
+        assert!(!error.message.contains(remote_path));
+    };
+
+    git(remote.path(), &["config", "receive.denyDeletes", "true"]);
+    configure_transport(r#"git receive-pack "$@""#);
+    assert_result(delete_single(), "failed", "git");
+    git(remote.path(), &["config", "receive.denyDeletes", "false"]);
+
+    configure_transport("exit 1");
+    assert_result(delete_single(), "unverified", "mutationUnverified");
+    assert_eq!(
+        git(remote.path(), &["rev-parse", "refs/heads/single"]),
+        base
+    );
+
+    // Apply the push on the remote, but drop the receive-pack status report.
+    configure_transport(
+        r#"git receive-pack --advertise-refs "$@" &&
+           git receive-pack --stateless-rpc "$@" >/dev/null"#,
+    );
+    assert_result(delete_single(), "unverified", "mutationUnverified");
+    let result = service
+        .delete_branches(
+            &state.session.handle,
+            batch(
+                &state,
+                &[("first", None, Some(&base)), ("second", None, Some(&base))],
+                false,
+                Some(remote_path),
+                &[],
+            ),
+            None,
+        )
+        .unwrap();
+    for item in result.branches {
+        assert_result(item.origin.unwrap(), "unverified", "mutationUnverified");
+    }
+    for branch in ["single", "first", "second"] {
+        assert!(git(
+            remote.path(),
+            &["for-each-ref", &format!("refs/heads/{branch}")]
+        )
+        .is_empty());
+        assert_eq!(
+            git(
+                repo.path(),
+                &["rev-parse", &format!("refs/remotes/origin/{branch}")]
+            ),
+            base
+        );
+    }
+    let attempts = std::fs::read_to_string(repo.path().join(".git/attempts")).unwrap();
+    assert_eq!(attempts.lines().count(), 4);
+}

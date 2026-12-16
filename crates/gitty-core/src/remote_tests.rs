@@ -382,32 +382,182 @@ fn terminal_fetch_and_pull_only_advance_the_expected_refs() {
     assert_eq!(git(bare.path(), &["rev-parse", "refs/heads/main"]), remote);
 }
 
-#[cfg(unix)]
 #[test]
-fn terminal_push_can_land_even_when_the_client_reports_failure() {
+fn tag_push_probe_keeps_the_reviewed_annotation_when_the_tag_moves() {
+    let f = Fixture::new();
+    let bare = f.bare_remote();
+    f.git(&["tag", "-a", "-m", "reviewed", "v1"]);
+    let commit = f.git(&["rev-parse", "HEAD"]);
+    let original = f.git(&["rev-parse", "refs/tags/v1"]);
+    let (reference, value) = f.repo.tag_target("v1", &commit).unwrap();
+    let push = crate::remote::tag_push_args("origin", &reference, &value, false);
+    let endpoint = f.repo.push_destination("origin").unwrap();
+    f.git(&[
+        "config",
+        "remote.origin.receivepack",
+        r#"receive() {
+            git config --unset remote.origin.receivepack &&
+            git tag -f -a -m replacement v1 >/dev/null &&
+            git receive-pack "$@"
+        }; receive"#,
+    ]);
+    let output = f
+        .repo
+        .probe_normal_push(&endpoint, &push, None)
+        .unwrap()
+        .unwrap();
+    assert!(output.success);
+    assert_ne!(f.git(&["rev-parse", &reference]), original);
+    assert_eq!(git(bare.path(), &["rev-parse", &reference]), original);
+}
+
+#[test]
+fn publish_probe_rejects_a_moved_source_or_replaced_repository() {
+    let f = Fixture::new();
+    let bare = f.bare_remote();
+    f.git(&["branch", "topic"]);
+    let tip = f.git(&["rev-parse", "topic"]);
+    f.write("file", "next\n");
+    f.commit("next");
+    let endpoint = f.repo.push_destination("origin").unwrap();
+    let mut push = crate::process::args(&crate::remote::SAFE_PUSH);
+    push.extend(crate::process::args(&[
+        "--set-upstream",
+        "--",
+        "origin",
+        "refs/heads/topic:refs/heads/published",
+    ]));
+    for change in [
+        "git update-ref refs/heads/topic HEAD",
+        "cp -R .git replacement && mv .git original && mv replacement .git",
+    ] {
+        f.git(&["update-ref", "refs/heads/topic", &tip]);
+        f.git(&[
+            "config",
+            "remote.origin.receivepack",
+            &format!(r#"receive() {{ {change} && git receive-pack "$@"; }}; receive"#),
+        ]);
+        let result = f
+            .repo
+            .probe_normal_push(&endpoint, &push, Some(("refs/heads/topic", &tip)));
+        assert!(matches!(result, Err(error) if error.code == "staleOperation"));
+        assert_eq!(git(bare.path(), &["for-each-ref"]), "");
+        assert!(f.repo.sync_info_for("topic").unwrap().upstream.is_none());
+    }
+}
+
+#[test]
+fn push_probe_rechecks_the_endpoint_and_never_retries_a_lost_reply() {
+    let f = Fixture::new();
+    let bare = f.bare_remote();
+    f.git(&["init", "--bare", ".git/other.git"]);
+    f.git(&["config", "core.hooksPath", ".git/hooks"]);
+    let hook = f.dir.path().join(".git/hooks/pre-push");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho hook >> .git/events\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let endpoint = f.repo.push_destination("origin").unwrap();
+    let mut push = crate::process::args(&crate::remote::SAFE_PUSH);
+    push.extend(crate::process::args(&[
+        "--set-upstream",
+        "--",
+        "origin",
+        "refs/heads/main:refs/heads/main",
+    ]));
+    let tip = f.git(&["rev-parse", "HEAD"]);
+    let probe = || {
+        f.repo
+            .probe_normal_push(&endpoint, &push, Some(("refs/heads/main", &tip)))
+    };
+    let events = || std::fs::read_to_string(f.dir.path().join(".git/events")).unwrap();
+    f.git(&[
+        "config",
+        "remote.origin.receivepack",
+        r#"receive() {
+            echo probe >> .git/events
+            git config remote.origin.pushurl .git/other.git
+            git receive-pack "$@"
+        }; receive"#,
+    ]);
+    assert!(matches!(probe(), Err(error) if error.code == "staleOperation"));
+    assert_eq!(events().lines().collect::<Vec<_>>(), ["probe"]);
+    assert_eq!(git(bare.path(), &["for-each-ref"]), "");
+    assert_eq!(f.git(&["--git-dir=.git/other.git", "for-each-ref"]), "");
+    assert!(f.repo.sync_info().unwrap().upstream.is_none());
+
+    f.git(&["config", "--unset", "remote.origin.pushurl"]);
+    f.git(&[
+        "config",
+        "remote.origin.receivepack",
+        r#"receive() {
+            echo connect >> .git/events
+            if test ! -f .git/probed; then
+                touch .git/probed
+                git receive-pack "$@"
+            else
+                echo 'Authentication failed' >&2
+                git receive-pack --advertise-refs "$@" &&
+                git receive-pack --stateless-rpc "$@" >/dev/null
+            fi
+        }; receive"#,
+    ]);
+    let output = probe().unwrap().expect("real push must not fall back");
+    assert!(!output.success);
+    assert_eq!(
+        events().lines().collect::<Vec<_>>(),
+        ["probe", "connect", "connect", "hook"]
+    );
+    assert_eq!(
+        git(bare.path(), &["rev-parse", "refs/heads/main"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn push_can_land_even_when_the_reply_is_lost() {
     use crate::remote::TerminalSync;
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let bare = f.bare_remote();
     f.publish();
-    f.write("file", "new revision\n");
-    let oid = f.commit("new revision");
-    let wrapper = f.dir.path().join("receive-pack");
-    std::fs::write(&wrapper, "#!/bin/sh\ngit receive-pack \"$@\"\nexit 3\n").unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let args = crate::askpass::shell_quote(wrapper.to_str().unwrap());
-    f.git(&["config", "remote.origin.receivepack", &args]);
-    let review = f
-        .repo
-        .terminal_review_remote(TerminalSync::Push, "origin", None)
-        .unwrap();
-    let outcome = f.service.terminal_remote(&f.handle, &review, None);
-    assert_eq!(outcome.unwrap_err().code, "mutationUnverified");
-    assert_eq!(git(bare.path(), &["rev-parse", "refs/heads/main"]), oid);
-    assert_eq!(
-        f.repo.terminal_push_ref(&review, None).unwrap().as_deref(),
-        Some(oid.as_str())
-    );
+    // Let Git advertise and apply the update, but discard its report-status reply.
+    f.git(&[
+        "config",
+        "remote.origin.receivepack",
+        r#"receive() {
+            echo attempt >> .git/attempts
+            echo 'Authentication failed for https://secret@example.org' >&2
+            git receive-pack --advertise-refs "$@" &&
+            git receive-pack --stateless-rpc "$@" >/dev/null
+        }; receive"#,
+    ]);
+    for (i, terminal) in [false, true].into_iter().enumerate() {
+        f.write("file", &format!("revision {i}\n"));
+        let oid = f.commit("new revision");
+        let review = f
+            .repo
+            .terminal_review_remote(TerminalSync::Push, "origin", None)
+            .unwrap();
+        let error = if terminal {
+            f.service.terminal_remote(&f.handle, &review, None)
+        } else {
+            f.remote(json!({"kind":"push"}))
+        }
+        .unwrap_err();
+        assert_eq!(error.code, "mutationUnverified", "{}", error.message);
+        assert!(error.message.contains("refs/heads/main"));
+        assert!(!error.message.contains("secret"));
+        assert_eq!(git(bare.path(), &["rev-parse", "refs/heads/main"]), oid);
+        assert_eq!(
+            f.repo.terminal_push_ref(&review, None).unwrap().as_deref(),
+            Some(oid.as_str())
+        );
+        let attempts = std::fs::read_to_string(f.dir.path().join(".git/attempts")).unwrap();
+        assert_eq!(attempts.lines().count(), i + 1);
+    }
 }
 
 impl Fixture {
@@ -809,7 +959,7 @@ fn background_fetch_rejects_replaced_git_directory() {
     // Bypass the service entry check to exercise the final pre-fetch guard.
     assert_eq!(
         f.repo
-            .remote_action(RemoteAction::BackgroundFetch, None, false, None)
+            .remote_action(RemoteAction::BackgroundFetch, None, None, None)
             .unwrap_err()
             .code,
         "staleOperation"
@@ -967,7 +1117,10 @@ fn remote_divergence_is_refused_by_default_even_with_pull_configuration() {
     assert_eq!(f.git(&["rev-parse", "HEAD"]), local);
     let info = f.repo.sync_info().unwrap();
     assert_eq!((info.ahead, info.behind), (Some(1), Some(1)));
-    assert_eq!(f.remote(json!({"kind":"push"})).unwrap_err().code, "git");
+    assert_eq!(
+        f.remote(json!({"kind":"push"})).unwrap_err().code,
+        "pushRejected"
+    );
     assert_eq!(git(bare.path(), &["rev-parse", "main"]), incoming);
     f.remote(json!({"kind":"pull","pullMode":"merge"})).unwrap();
     assert_eq!(
@@ -1142,8 +1295,8 @@ fn tag_push_and_remote_delete_never_overwrite_a_different_remote_tag() {
 
     // A same-name tag on another commit is refused, both for push and delete.
     f.git(&["tag", "-f", "v1", &moved]);
-    assert_eq!(push("v1", &moved).unwrap_err().code, "git");
-    assert_eq!(delete("v1", &moved).unwrap_err().code, "git");
+    assert_eq!(push("v1", &moved).unwrap_err().code, "pushRejected");
+    assert_eq!(delete("v1", &moved).unwrap_err().code, "pushRejected");
     assert_eq!(git(bare.path(), &["rev-parse", "refs/tags/v1"]), annotated);
 
     f.git(&["update-ref", "refs/tags/v1", &annotated]);
@@ -1915,4 +2068,27 @@ fn pull_already_up_to_date_accepts_dirty_worktrees() {
         );
         assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "staged.txt");
     }
+}
+
+#[test]
+fn push_destination_does_not_alias_urls_with_line_breaks() {
+    let f = Fixture::new();
+    f.git(&["remote", "add", "origin", "repo"]);
+    assert_eq!(f.repo.push_destination("origin").unwrap(), "repo");
+
+    for url in ["repo\n", "repo\r", "re\npo"] {
+        f.git(&["config", "remote.origin.pushurl", url]);
+        assert_eq!(
+            f.repo.push_destination("origin").unwrap_err().code,
+            "multiplePushUrls",
+            "{url:?}"
+        );
+    }
+
+    f.git(&["config", "remote.origin.pushurl", "repo"]);
+    f.git(&["config", "--add", "remote.origin.pushurl", "other"]);
+    assert_eq!(
+        f.repo.push_destination("origin").unwrap_err().code,
+        "multiplePushUrls"
+    );
 }

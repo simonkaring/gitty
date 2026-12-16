@@ -49,7 +49,16 @@ it.each([
   { branch: 'topic', eligible: true },
   { branch: 'topic', eligible: false },
   { branch: 'main', eligible: true },
-])('pushes only the reviewed $branch source when eligibility remains $eligible', async ({ branch, eligible }) => {
+  { branch: 'topic', eligible: true, failure: { code: 'mutationUnverified', message: 'Push outcome unknown. Check refs/heads/topic at the push endpoint.' } },
+  { branch: 'main', eligible: true, failure: { code: 'pushRejected', message: 'Push to refs/heads/main on origin was rejected.' } },
+])('pushes only the reviewed $branch source when eligibility remains $eligible ($failure.code)', async ({ branch, eligible, failure }) => {
+  if (failure) {
+    const invoke = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation((command: string, args: Record<string, unknown>) => {
+      if (command === 'repository_remote_action' && (args.action as { kind: string }).kind === 'push') return Promise.reject(failure);
+      return invoke(command, args);
+    });
+  }
   if (!eligible) {
     const invoke = mocks.invoke.getMockImplementation()!;
     let reads = 0;
@@ -83,5 +92,12 @@ it.each([
       return found!;
     });
     expect(call?.[1]).toEqual({ handle: 'real', action: branch === 'main' ? { kind: 'push', source: 'main' } : { kind: 'push', remote: 'origin', branch, source: branch } });
+    if (failure) {
+      await vi.waitFor(() => expect(document.body.textContent).toContain(failure.message));
+      const afterPush = mocks.invoke.mock.calls.slice(mocks.invoke.mock.calls.indexOf(call) + 1);
+      expect(afterPush.some(([command]) => command === 'repository_snapshot')).toBe(true);
+      expect(afterPush.some(([command]) => command === 'repository_remote_action')).toBe(false);
+      expect(toasts.textContent).not.toContain('Pushed');
+    }
   } finally { root.unmount(); host.remove(); toasts.remove(); }
 });

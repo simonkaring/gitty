@@ -65,9 +65,10 @@ account for subsequent fetch/pull/push.[^accounts][^discovery][^clone]
 
 Later native HTTPS pushes to GitHub.com, GitLab.com or Azure DevOps (branch, tag
 and origin branch deletion) may borrow a connected account of that provider, but
-only as a fallback: the push first runs with normal Git authentication and no
-prompts, and accounts are tried (dry run first, tokens read one at a time) only
-after an authentication failure that reached no ref. The success notice names
+only as a fallback: a hook-free dry run first tries normal Git authentication
+without prompts. Only a dry-run authentication failure without a ref status
+allows account probes, one token at a time. At most one real push runs;
+an ambiguous reply never triggers a retry. The success notice names
 the account used; when none works, the result lists a classified reason per
 account. Fetch and pull never use accounts. Commit profiles stay independent of
 accounts: an off-by-default setting only lets the profile editor fill in a

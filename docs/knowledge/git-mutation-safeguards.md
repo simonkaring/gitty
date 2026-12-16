@@ -116,6 +116,11 @@ destination at the push endpoint. That lookup only reports current state.
 Its stash rechecks the reviewed changed-path set and HEAD (content is kept, not
 discarded); pop uses the existing OID-pinned stash action.[^terminal][^remote-writes]
 
+Branch and tag push failures distinguish an exact destination rejection from
+unknown delivery. A lost reply can follow an applied update. Check that ref at
+the push endpoint explicitly; never retry a real push automatically. A local
+tracking ref cannot resolve this uncertainty.[^remote-writes][^remote-tests]
+
 [^terminal]: `terminal_review_stage`, `terminal_stage`, and `terminal_commit`.
 
 The TUI's stage/unstage-all validates every selected review before its single
@@ -141,6 +146,10 @@ from the index. Submodules are refused because parent fingerprints do not review
 nested work, and restore explicitly disables submodule recursion. Message-only amend preserves the old tree; ordinary amend folds
 in staged content. Remote-tracking refs are local evidence, not proof of the
 remote's current state.[^contract][^hunk-tests]
+
+The [path identity](../path-identity.md) and [discard recovery](../local-recovery.md)
+designs describe future gates. Current writes still use validated UTF-8 paths;
+there is no recovery journal or conditional filesystem transaction.
 
 Commit details render independently of message-edit eligibility. The inspector
 requests the separate verdict only for loaded HEAD, keeps editing disabled while
