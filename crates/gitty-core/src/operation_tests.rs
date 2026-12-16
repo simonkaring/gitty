@@ -219,6 +219,52 @@ fn operations_rename_branch_ref_change_and_request_schema_are_guarded() {
 }
 
 #[test]
+fn operations_native_session_refuses_replaced_git_directory_before_writing() {
+    let f = Fixture::new();
+    let other = tempfile::tempdir().unwrap();
+    let clone = other.path().join("clone");
+    git(
+        other.path(),
+        &[
+            "clone",
+            "--no-hardlinks",
+            f.dir.path().to_str().unwrap(),
+            "clone",
+        ],
+    );
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let git_dir = f.dir.path().join(".git");
+    let original = other.path().join("original.git");
+
+    // Keep the worktree path and HEAD unchanged and swap only the Git directory.
+    std::fs::rename(&git_dir, &original).unwrap();
+    std::fs::rename(clone.join(".git"), &git_dir).unwrap();
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+    f.write("file", "unstaged change\n");
+    let original_index = std::fs::read(original.join("index")).unwrap();
+    let replacement_index = std::fs::read(git_dir.join("index")).unwrap();
+
+    let error = f.service.stage(&f.handle, &["file".into()]).unwrap_err();
+    assert_eq!(error.code, "staleOperation");
+    assert!(error.message.contains("Repository identity changed"));
+    assert_eq!(
+        std::fs::read(original.join("index")).unwrap(),
+        original_index
+    );
+    assert_eq!(
+        std::fs::read(git_dir.join("index")).unwrap(),
+        replacement_index
+    );
+    assert_eq!(
+        std::fs::read(f.dir.path().join("file")).unwrap(),
+        b"unstaged change\n"
+    );
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+    assert!(!git_dir.join(".gitty-mutation.lock").exists());
+    assert!(!original.join(".gitty-mutation.lock").exists());
+}
+
+#[test]
 fn operations_merge_failed_destination_switch_never_merges_current_branch() {
     for stash_changes in [false, true] {
         let f = Fixture::new();
@@ -1513,13 +1559,26 @@ fn operations_binary_missing_stages_and_lock_refusals() {
         g.resolve(ConflictResolution::Theirs).unwrap_err().code,
         "missingStage"
     );
-    std::fs::write(g.dir.path().join(".git/index.lock"), "owned elsewhere").unwrap();
+    let head = g.git(&["rev-parse", "HEAD"]);
+    let index = g.git(&["ls-files", "--stage"]);
+    let working = std::fs::read(g.dir.path().join("file")).unwrap();
+    let merge_head = std::fs::read(g.dir.path().join(".git/MERGE_HEAD")).unwrap();
+    let index_lock = g.dir.path().join(".git/index.lock");
+    std::fs::write(&index_lock, "owned elsewhere").unwrap();
     assert_eq!(
         g.resolve(ConflictResolution::Delete).unwrap_err().code,
         "indexLocked"
     );
     assert_eq!(g.run(GitAction::Abort).unwrap_err().code, "indexLocked");
-    std::fs::remove_file(g.dir.path().join(".git/index.lock")).unwrap();
+    assert_eq!(std::fs::read(&index_lock).unwrap(), b"owned elsewhere");
+    assert_eq!(std::fs::read(g.dir.path().join("file")).unwrap(), working);
+    assert_eq!(
+        std::fs::read(g.dir.path().join(".git/MERGE_HEAD")).unwrap(),
+        merge_head
+    );
+    assert_eq!(g.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(g.git(&["ls-files", "--stage"]), index);
+    std::fs::remove_file(&index_lock).unwrap();
     g.resolve(ConflictResolution::Delete).unwrap();
     assert!(!g.dir.path().join("file").exists());
     g.run(GitAction::Continue).unwrap();
@@ -1947,8 +2006,9 @@ fn operations_rebase_abort_preserves_new_untracked_obstruction() {
 
 #[test]
 fn operations_linked_worktree_waiter_rechecks_refs_under_lock() {
+    use crate::repository::MUTATION_LOCK_CONTENTION_OBSERVER;
     use std::{sync::mpsc, time::Duration};
-    let f = Fixture::new();
+    let f = Arc::new(Fixture::new());
     let other = tempfile::tempdir().unwrap();
     let linked = other.path().join("linked");
     f.git(&["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
@@ -1969,46 +2029,47 @@ fn operations_linked_worktree_waiter_rechecks_refs_under_lock() {
         expected_head_ref: state.session.head_ref,
         expected_operation: repo.operation_state().unwrap().fingerprint,
     };
-    let (locked_tx, locked_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
+    let index_path = Path::new(&repo.session.git_dir).join("index");
+    let index = std::fs::read(&index_path).unwrap();
+    let file = std::fs::read(linked.join("file")).unwrap();
+    let head = git(&linked, &["rev-parse", "HEAD"]);
+    let head_ref = git(&linked, &["symbolic-ref", "HEAD"]);
+    let (contended_tx, contended_rx) = mpsc::channel();
     let (result_tx, result_rx) = mpsc::channel();
-    std::thread::scope(|scope| {
-        let f = &f;
-        scope.spawn(move || {
-            f.service
-                .mutate(&f.handle, |_| {
-                    locked_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                    f.git(&["tag", "changed-while-waiting"]);
-                    Ok(())
-                })
-                .unwrap()
-        });
-        locked_rx.recv().unwrap();
-        scope.spawn(move || {
-            result_tx
-                .send(
-                    f.service
-                        .run_operation(&state.session.handle, request, None),
-                )
-                .unwrap();
-        });
-        let early = result_rx.recv_timeout(Duration::from_millis(150));
-        release_tx.send(()).unwrap();
-        assert!(
-            matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
-            "linked worktree operation bypassed mutation lock"
-        );
-        assert_eq!(
-            result_rx
-                .recv_timeout(Duration::from_secs(30))
-                .unwrap()
-                .unwrap_err()
-                .code,
-            "staleOperation"
-        );
-    });
-    assert_eq!(f.git(&["tag", "--list", "queued"]), "");
+    let timeout = Duration::from_secs(30);
+    let refs = f
+        .service
+        .mutate(&f.handle, |_| {
+            let fixture = f.clone();
+            std::thread::spawn(move || {
+                MUTATION_LOCK_CONTENTION_OBSERVER
+                    .with(|slot| *slot.borrow_mut() = Some(contended_tx));
+                let result = fixture
+                    .service
+                    .run_operation(&state.session.handle, request, None);
+                let _ = result_tx.send(result);
+            });
+            contended_rx
+                .recv_timeout(timeout)
+                .expect("linked worktree writer did not contend on the shared mutation guard");
+            f.git(&["tag", "changed-while-waiting"]);
+            Ok(f.git(&["show-ref"]))
+        })
+        .unwrap();
+    assert_eq!(
+        result_rx
+            .recv_timeout(timeout)
+            .expect("linked worktree writer did not return after the guard was released")
+            .unwrap_err()
+            .code,
+        "staleOperation"
+    );
+    assert_eq!(f.git(&["show-ref"]), refs);
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&linked, &["symbolic-ref", "HEAD"]), head_ref);
+    assert_eq!(std::fs::read(index_path).unwrap(), index);
+    assert_eq!(std::fs::read(linked.join("file")).unwrap(), file);
+    assert!(f.git(&["tag", "--list", "queued"]).is_empty());
 }
 
 #[test]

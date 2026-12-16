@@ -951,6 +951,97 @@ fn search_literal_paths_dates_and_reads_do_not_modify_index_or_run_drivers() {
 }
 
 #[test]
+fn compatibility_sha256_history_and_status_reads() {
+    let d = tempfile::tempdir().unwrap();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(d.path())
+        .args(["init", "-b", "main", "--object-format=sha256"])
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("unknown option") || error.contains("unknown hash algorithm"),
+            "SHA-256 fixture initialization failed: {error}"
+        );
+        eprintln!("Skipping SHA-256 fixture: {error}");
+        return;
+    }
+    git(d.path(), &["config", "user.name", "Test Author"]);
+    git(d.path(), &["config", "user.email", "test@example.com"]);
+    git(d.path(), &["config", "core.autocrlf", "false"]);
+    std::fs::write(d.path().join("file"), b"before\n").unwrap();
+    let head = commit(d.path(), "sha256 fixture");
+    assert_eq!(head.len(), 64);
+    std::fs::write(d.path().join("file"), b"after\n").unwrap();
+    let index = std::fs::read(d.path().join(".git/index")).unwrap();
+    let (service, _data, handle) = service_for(d.path());
+    let repo = service.repo(&handle).unwrap();
+    let history = repo.history(None, 10, HistoryQuery::default()).unwrap();
+    assert_eq!(history.commits[0].id, head);
+    assert_eq!(repo.status().unwrap().entries.len(), 1);
+    let diff = repo.diff(&DiffSpec::Unstaged, "file").unwrap();
+    assert_eq!(diff.hunks[0].lines[0].content, "before");
+    assert_eq!(diff.hunks[0].lines[1].content, "after");
+    assert_eq!(std::fs::read(d.path().join(".git/index")).unwrap(), index);
+}
+
+#[test]
+fn compatibility_sparse_checkout_reads_and_stages_only_selected_file() {
+    let d = init();
+    std::fs::create_dir(d.path().join("included")).unwrap();
+    std::fs::create_dir(d.path().join("excluded")).unwrap();
+    std::fs::write(d.path().join("included/file"), b"before\n").unwrap();
+    std::fs::write(d.path().join("excluded/file"), b"preserved\n").unwrap();
+    let head = commit(d.path(), "sparse fixture");
+    git(d.path(), &["sparse-checkout", "init", "--cone"]);
+    git(d.path(), &["sparse-checkout", "set", "included"]);
+    assert!(!d.path().join("excluded/file").exists());
+    std::fs::write(d.path().join("included/file"), b"after\n").unwrap();
+    let (service, _data, handle) = service_for(d.path());
+    let repo = service.repo(&handle).unwrap();
+    assert_eq!(
+        repo.history(None, 10, HistoryQuery::default())
+            .unwrap()
+            .commits[0]
+            .id,
+        head
+    );
+    assert_eq!(repo.status().unwrap().entries.len(), 1);
+    service.stage(&handle, &["included/file".into()]).unwrap();
+    assert_eq!(git(d.path(), &["show", ":included/file"]), "after");
+    assert_eq!(git(d.path(), &["show", ":excluded/file"]), "preserved");
+    assert!(!d.path().join("excluded/file").exists());
+    assert_eq!(
+        std::fs::read(d.path().join("included/file")).unwrap(),
+        b"after\n"
+    );
+}
+
+#[test]
+fn compatibility_promisor_open_refusal_preserves_index_and_worktree() {
+    let d = init();
+    std::fs::write(d.path().join("file"), b"committed\n").unwrap();
+    let head = commit(d.path(), "promisor fixture");
+    std::fs::write(d.path().join("file"), b"staged\n").unwrap();
+    git(d.path(), &["add", "file"]);
+    std::fs::write(d.path().join("file"), b"working\n").unwrap();
+    git(d.path(), &["config", "remote.origin.promisor", "true"]);
+    let index = std::fs::read(d.path().join(".git/index")).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let service = Service::new(data.path().into());
+    let result = service.open(RepositoryLocation::Native {
+        path: d.path().to_str().unwrap().into(),
+    });
+    assert_eq!(result.unwrap_err().code, "unsupportedPartialClone");
+    assert_eq!(std::fs::read(d.path().join(".git/index")).unwrap(), index);
+    assert_eq!(std::fs::read(d.path().join("file")).unwrap(), b"working\n");
+    assert_eq!(git(d.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(d.path(), &["show", ":file"]), "staged");
+}
+
+#[test]
 fn stale_handles_and_cursors_partial_clone_and_non_repositories_are_explicit() {
     let d = init();
     let data = tempfile::tempdir().unwrap();

@@ -17,6 +17,12 @@ thread_local! {
     static ACTIVE_MUTATION_KEYS: RefCell<HashSet<String>> = RefCell::default();
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static MUTATION_LOCK_CONTENTION_OBSERVER: RefCell<Option<std::sync::mpsc::Sender<()>>> =
+        const { RefCell::new(None) };
+}
+
 struct MutationScope(String);
 
 impl MutationScope {
@@ -656,6 +662,17 @@ impl Service {
         }
         let mutation = self.mutation_lock(&repo)?;
         let waiting = std::time::Instant::now();
+        #[cfg(test)]
+        if let Some(observer) =
+            MUTATION_LOCK_CONTENTION_OBSERVER.with(|slot| slot.borrow_mut().take())
+        {
+            if matches!(
+                mutation.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ) {
+                let _ = observer.send(());
+            }
+        }
         let _guard = lock(&mutation)?;
         // Cross-process coordination is local-native only. External Git remains
         // an independent actor protected by Git's own index/ref locks.

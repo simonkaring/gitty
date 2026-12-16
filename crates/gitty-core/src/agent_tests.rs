@@ -42,6 +42,101 @@ fn agent_dispatch_rejects_unknown_methods_fields_and_mistyped_values() {
 }
 
 #[test]
+fn agent_dispatch_refuses_malformed_operations_before_touching_repository() {
+    use crate::tests::{commit, git, init};
+    use std::fs;
+
+    let repo = init();
+    let root = repo.path();
+    let tracked = root.join("tracked.txt");
+    let untracked = root.join("untracked.txt");
+    fs::write(&tracked, b"committed\n").unwrap();
+    let head = commit(root, "base");
+    fs::write(&tracked, b"staged\n").unwrap();
+    git(root, &["add", "tracked.txt"]);
+    fs::write(&tracked, b"working\n").unwrap();
+    fs::write(&untracked, b"untracked\n").unwrap();
+
+    let data = tempfile::tempdir().unwrap();
+    let service = AgentService::new(data.path().into());
+    let opened = service
+        .dispatch(
+            "repository_open",
+            json!({"location":{"kind":"native","path":root}}),
+        )
+        .unwrap();
+    let handle = opened["session"]["handle"].as_str().unwrap();
+    let operation = service
+        .dispatch("repository_operation_state", json!({"handle":handle}))
+        .unwrap();
+    let valid = json!({
+        "handle": handle,
+        "request": {
+            "action": {"kind":"createBranch","name":"new","startPoint":"HEAD","checkout":false},
+            "expectedHead": head,
+            "expectedHeadRef": opened["session"]["headRef"],
+            "expectedOperation": operation["fingerprint"]
+        }
+    });
+    let refs = git(root, &["show-ref"]);
+    let head_ref = git(root, &["symbolic-ref", "HEAD"]);
+    let index_path = root.join(".git/index");
+    let index = fs::read(&index_path).unwrap();
+    let mutation_lock = root.join(".git/.gitty-mutation.lock");
+    assert!(!mutation_lock.exists());
+
+    let mut corpus = Vec::new();
+    for action in [
+        json!({"kind":"createBranch","name":"new","startPoint":"HEAD","checkout":false,"force":true}),
+        json!({"kind":"createBranch","name":"new","startPoint":"HEAD","checkout":"false"}),
+        json!({"kind":"createBranch","name":"new","checkout":false}),
+        json!({"kind":"cherryPick","commits":["HEAD"],"mainline":-1}),
+        json!({"kind":"interactiveRebase","onto":"HEAD","steps":[{"oid":"HEAD","instruction":"exec"}]}),
+        json!({"kind":"resetToOrigin","branch":"main"}),
+    ] {
+        let mut malformed = valid.clone();
+        malformed["request"]["action"] = action;
+        corpus.push(malformed);
+    }
+    let mut missing_review = valid.clone();
+    missing_review["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("expectedOperation");
+    corpus.push(missing_review);
+    let mut mistyped_review = valid.clone();
+    mistyped_review["request"]["expectedOperation"] = json!(null);
+    corpus.push(mistyped_review);
+    let mut unknown_review_field = valid.clone();
+    unknown_review_field["request"]["force"] = json!(true);
+    corpus.push(unknown_review_field);
+    for malformed in corpus {
+        assert_eq!(
+            service
+                .dispatch("repository_run_operation", malformed.clone())
+                .unwrap_err()
+                .code,
+            "invalidRequest",
+            "{malformed}"
+        );
+        assert!(!mutation_lock.exists(), "{malformed}");
+        assert!(!root.join(".git/index.lock").exists(), "{malformed}");
+        assert_eq!(git(root, &["show-ref"]), refs, "{malformed}");
+        assert_eq!(
+            git(root, &["symbolic-ref", "HEAD"]),
+            head_ref,
+            "{malformed}"
+        );
+        assert_eq!(fs::read(&index_path).unwrap(), index, "{malformed}");
+        assert_eq!(fs::read(&tracked).unwrap(), b"working\n", "{malformed}");
+        assert_eq!(fs::read(&untracked).unwrap(), b"untracked\n", "{malformed}");
+    }
+
+    service.dispatch("repository_run_operation", valid).unwrap();
+    assert_eq!(git(root, &["rev-parse", "refs/heads/new"]), head);
+}
+
+#[test]
 fn optional_provider_host_and_discovery_methods_validate_and_enforce_policy() {
     let data = tempfile::tempdir().unwrap();
     let service = AgentService::new(data.path().to_owned());
