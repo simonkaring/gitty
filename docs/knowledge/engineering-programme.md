@@ -36,11 +36,11 @@ fix or justify medium deferrals before advancing.
 | G1-09 | P1 Verified | Local Intl | [Date assertions](../../src/model/dates.test.ts) must check the exact local weekday and short date for fixed dates, including en-DK. |
 | G1-10 | P1 Verified | Git ref fixtures | [Explicit fetch test](../../crates/gitty-core/src/remote_tests.rs) accepts only `origin/main` and its optional symbolic `origin/HEAD` alias. |
 | G1-11 | P1 Verified | Python 3 | Both interactive rebase mock editors must reach their socket prompt, preserve cancel/save assertions and pass without extending timeouts. |
-| G1-12 | P1 In progress | Windows test runner | Isolate intermittent askpass helper exit and Git subprocess failures; capture non-secret exit diagnostics and reproduce under controlled concurrency before changing behavior. |
-| G1-12a | P1 In progress | G1-12 | Empty stderr from failed checked Git reads must report exit status or termination, never substitute captured stdout. |
-| G1-03 | P0 In progress | Native mutation guard | Refuse replacement or redirection under a live native handle; preserve both indexes/worktrees and independent background-fetch and graph-job scheduling. |
-| G1-04a | P1 In progress | Existing WSL transport | Exercise two invalid-byte names and a literal replacement character; require strict status/discard refusal and byte-exact explicit stage/unstage. |
-| G1-04 | P1 Proposed | G1-03 | Design opaque path identity with collision fixtures (invalid bytes versus literal replacement, controls, whitespace); require byte-exact selected actions across hosts before enabling writes. |
+| G1-12 | P1 Ready | Windows test runner, G1-12a | Capture failing askpass phase and OS code under concurrency; isolate fixture configuration without hiding protected-config coverage. |
+| G1-12a | P1 Verified | Blank Git read errors | Empty stderr from failed checked Git reads must report exit status or termination, never substitute captured stdout. |
+| G1-03 | P0 Verified | Native mutation guard | Refuse replacement or redirection visible at preflight under a live native handle; preserve both indexes/worktrees and independent background-fetch and graph-job scheduling. |
+| G1-04a | P1 Verified | Existing WSL transport | Exercise two invalid-byte names and a literal replacement character; require strict status/discard refusal and byte-exact explicit stage/unstage. |
+| G1-04 | P1 Ready | G1-03, G1-04a | Design opaque path identity with collision fixtures (invalid bytes versus literal replacement, controls, whitespace); require byte-exact selected actions across hosts before enabling writes. |
 | G1-05 | P1 Proposed | G1-03, G1-04 | Local recovery design: bound retention/bytes, pin pre/post refs, index and discarded content; test restart, preview and refusal after newer edits before enabling restore. |
 | G1-06 | P1 Proposed | Existing reviewed push | Reproduce ambiguous disconnects; distinguish rejected vs unknown across clients, explicit endpoint lookup, no retry or remote undo. |
 | G1-07 | P1 Ready | Disposable fixtures | Extend compatibility matrix below, record Git version/platform and assert unsupported writes preserve bytes. |
@@ -145,6 +145,26 @@ received the entry. Guard scope is a live session. A
 [portable review](../../crates/gitty-core/src/agent.rs) opens a fresh session;
 it has no persistent filesystem ID. External swaps after preflight remain a race.
 
+The fixed CLI returned `staleOperation`, with both indexes empty and no new
+lock in the replacement. All three native stage regressions failed before the
+fix and passed after it (same path, redirected gitfile and `core.worktree`),
+including byte preservation and successful reopen.[^tests] Independent Git,
+security and performance reviews prompted final checks just before graph
+write and background fetch. Re-review accepted those checks and the direct
+[fetch test](../../crates/gitty-core/src/remote_tests.rs) bypassing the entry
+guard. Nested reviewed actions also recheck identity. Windows NTFS succeeded;
+Ubuntu Git probes preserved CR, LF and CRLF path endings. These probes did
+not run the Unix Rust implementation.
+
+Windows debug CLI warm stage, Batch 1 / candidate / candidate / Batch 1:
+**151.8 / 204.0 / 216.8 / 156.0 ms** median. Each run opened an unborn native
+repo over stdio, staged one file twice to warm up, then timed seven changed
+versions. Accept the extra Git discovery launch for correctness; profile
+before optimizing. Ordinary `origin` fetch again passes its eight-process
+ceiling: [remote selection](../../crates/gitty-core/src/remote.rs) skips
+`check-ref-format` only for configured ASCII alphanumeric components.
+`bad..remote` still fails Git validation.
+
 G1-04 migration constraint: [status](../../crates/gitty-core/src/repository.rs)
 decodes the whole NUL-framed response strictly. Preserve the existing string
 contract until a versioned path identity can cover both rename endpoints,
@@ -153,6 +173,29 @@ conflicts, [literal pathspec stdin and clean argv](../../crates/gitty-core/src/m
 Use reversible byte IDs with separate display text; validate decoded paths and
 limits on the execution host. Refuse unsupported transports rather than
 reconstructing bytes from replacement characters.
+
+G1-04a: independent execution and review confirmed the [WSL fixture](../../crates/gitty-core/src/wsl_tests.rs)
+preserves `x` plus byte FF, FE and literal UTF-8 U+FFFD as distinct files.
+Only the valid name enters the index; status and discard refuse with
+`unsupportedEncoding`. All seven opt-in Ubuntu WSL tests passed (Git 2.53.0).
+
+G1-12a: independent review and execution confirmed [checked reads](../../crates/gitty-core/src/process.rs)
+retain nonblank stderr and report exit status or termination otherwise,
+without exposing stdout. G1-12 remains open. On Windows the [CLI helper](../../crates/gitty-cli/tests/helper_process.rs)
+failed 2/10 six-thread suite runs, 7/127 paired with capabilities and 4/136
+paired with stdio EOF, versus 0/700 isolated failures. Exit 1, empty output,
+server reply written. A separate 150-round investigation did not reproduce;
+capture only phase, I/O kind and OS code on failure. No retries added.
+Concurrent Git setup also hit global config permission denial. Locking a
+disposable global config reproduced it; `GIT_CONFIG_GLOBAL=NUL` bypassed it.
+Local config denial and earlier silent exits remain unexplained.
+
+Windows Git 2.56.0.windows.4: frontend build, Rust workspace check, formatting
+and six-thread workspace tests passed (383 passed, 3 ignored). Core Clippy:
+12 existing warnings. An earlier shared target ran stale tests; isolated
+builds and named cases in the final run confirmed current coverage. No native
+Linux/macOS, live SSH or packaged GUI run. Next: G1-12 fixture isolation and
+diagnostics, G1-07 native compatibility and G1-04 path design. Phase 1 stays open.
 
 ## Later gates (Deferred)
 
