@@ -41,7 +41,7 @@ export async function packageCli({ target, outDir = 'src-tauri/target/cli-artifa
   const cargo = JSON.parse(run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', manifest], { cwd: root }));
   const version = cargo.packages.find((pkg) => pkg.manifest_path === manifest)?.version;
   if (!version) throw new Error('Could not find gitty-cli version in Cargo metadata');
-  run('cargo', ['build', '--manifest-path', manifest, '--release', '--target', target], { cwd: root });
+  run('cargo', ['build', '--locked', '--manifest-path', manifest, '--release', '--target', target], { cwd: root });
   const built = join(cargo.target_directory, target, 'release', name);
   const bytes = await readFile(built);
   const outputDir = resolve(root, outDir);
