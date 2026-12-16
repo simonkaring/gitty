@@ -176,8 +176,9 @@ fn wsl_non_utf8_paths_do_not_alias_the_replacement_character() {
     let tree = Tree::new(&d);
     let f = Fixture::new(&tree, "non-utf8");
     let valid = "x\u{fffd}";
-    let paths = [valid.into()];
+    let paths = [valid.into(), "name with spaces ".into()];
     f.write(valid, "valid");
+    f.write("name with spaces ", "space");
     let reviewed = f.repo.status().unwrap().fingerprint;
     crate::repository::require_complete_status(&reviewed).unwrap();
     let original_index = f.git(&["ls-files", "--stage", "-z"]);
@@ -203,7 +204,7 @@ fn wsl_non_utf8_paths_do_not_alias_the_replacement_character() {
                 "sh",
                 "-ec",
                 r#"cd "$1"
-                   for name in "x$(printf '\377')" "x$(printf '\376')" "$2"; do
+                   for name in "x$(printf '\377')" "x$(printf '\376')" "$2" "name with spaces "; do
                        cat -- "$name"
                        printf '\000'
                    done"#,
@@ -212,12 +213,12 @@ fn wsl_non_utf8_paths_do_not_alias_the_replacement_character() {
                 valid,
             ],
         );
-        assert_eq!(contents.as_bytes(), b"ff\0fe\0valid\0");
+        assert_eq!(contents.as_bytes(), b"ff\0fe\0valid\0space\0");
     };
     f.service.stage(&f.handle, &paths).unwrap();
     assert_eq!(
         f.git(&["ls-files", "-z"]).as_bytes(),
-        b"file\0x\xef\xbf\xbd\0"
+        b"file\0name with spaces \0x\xef\xbf\xbd\0"
     );
     f.service.unstage(&f.handle, &paths).unwrap();
     assert_eq!(f.git(&["ls-files", "--stage", "-z"]), original_index);
@@ -232,6 +233,44 @@ fn wsl_non_utf8_paths_do_not_alias_the_replacement_character() {
     );
     assert_eq!(f.git(&["ls-files", "--stage", "-z"]), original_index);
     assert_worktree();
+}
+
+#[test]
+fn wsl_control_paths_stage_exact_selection_and_unstage() {
+    let Some(d) = distro() else { return };
+    let tree = Tree::new(&d);
+    let f = Fixture::new(&tree, "control-paths");
+    let original_index = f.git(&["ls-files", "--stage", "-z"]);
+    wsl(
+        &d,
+        &[
+            "sh",
+            "-ec",
+            r#"cd "$1"
+               printf tab > "$(printf 'tab\tname')"
+               printf newline > "$(printf 'line\nname')""#,
+            "sh",
+            &f.path,
+        ],
+    );
+    let status = f.repo.status().unwrap();
+    assert_eq!(
+        status
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>(),
+        ["line\nname", "tab\tname"]
+    );
+    f.service.stage(&f.handle, &["tab\tname".into()]).unwrap();
+    assert_eq!(f.git(&["ls-files", "-z"]).as_bytes(), b"file\0tab\tname\0");
+    f.service.unstage(&f.handle, &["tab\tname".into()]).unwrap();
+    assert_eq!(f.git(&["ls-files", "--stage", "-z"]), original_index);
+    assert_eq!(wsl(&d, &["cat", &format!("{}/tab\tname", f.path)]), "tab");
+    assert_eq!(
+        wsl(&d, &["cat", &format!("{}/line\nname", f.path)]),
+        "newline"
+    );
 }
 
 #[test]
