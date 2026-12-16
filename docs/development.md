@@ -92,6 +92,34 @@ npm run bench:history:windows -- --runs 3 --rows 2000 --commit-graph both
 
 Use an unlocked desktop and keep the benchmark window visible. The separate `gitty-bench.exe` uses a benchmark app identifier and a fresh WebView2 profile for each run. The runner attaches Playwright to that WebView's temporary loopback-only debug port; it doesn't open a debug port in the regular app. It uses disposable copies of `large-history` (or any repository passed with `--repo`, such as a torvalds/linux clone; each run copies it in full) and ignores user/system Git configuration. It measures launch to a laid-out graph row and keyboard selection, loading pages and jumping to their tail, deep scroll frame gaps, and external branch update to the new HEAD in the graph. `--commit-graph both` alternates Git commit-graph off/on; index construction is outside the timed measurements. Results include raw samples under `results` (`--dir` overrides the fixture/output root). This uses real Git and the desktop binary, not screen capture; DOM and animation-frame timings don't measure monitor presentation. It is Gitty-only.
 
+For the Windows phase baseline, use disposable fixtures in a fresh PowerShell
+session. Clear inherited Git redirects before changing fixture configuration:
+
+```powershell
+Get-ChildItem Env:GIT_* | Remove-Item
+$env:GIT_CONFIG_GLOBAL = 'NUL'
+$env:GIT_CONFIG_NOSYSTEM = '1'
+$dir = Join-Path $env:TEMP 'gitty-bench'
+$repo = Join-Path $dir 'repos\large-history'
+git -C $repo config --local core.commitGraph false
+npm run bench:backend -- --dir $dir --repos $repo --full-history --iterations 3
+git -C $repo config --local core.commitGraph true
+git -C $repo commit-graph write --reachable
+npm run bench:backend -- --dir $dir --repos $repo --full-history --iterations 3
+npm run bench:history:windows -- --dir $dir --workspace --runs 3 --commit-graph both
+npm run build:cli
+python scripts/bench/remote.py
+```
+
+`--full-history` times separate 200-row requests to cursor exhaustion and checks
+the count against a separate Git walk after timing. The first sample of each
+scenario is separate from the warm median; this does not flush filesystem caches.
+`--workspace` replaces paging and scroll measurements with two disposable copies,
+Tauri command round trips, one- and two-tab process snapshots and switching back
+to the prior selection. The second copy is opened once via IPC before the UI
+opens it from Recents. `remote.py` uses isolated local, peer and bare repositories
+and verifies the refs after each timed stdio action. It excludes network latency.
+
 To compare **what users wait for across clients**, generate fixtures with `npm run bench:fixtures -- --linux` (adds `large-diff` and a torvalds/linux clone) and run:
 
 ```powershell

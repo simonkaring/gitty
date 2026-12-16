@@ -349,7 +349,7 @@ function tuiView(screen, send) {
 }
 
 /** Private and working-set bytes and CPU time for each root's live process tree, from one snapshot. */
-function families(roots) {
+export function families(roots) {
   const processes = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n="created";e={$_.CreationDate.Ticks}},PrivatePageCount,WorkingSetSize,UserModeTime,KernelModeTime | ConvertTo-Json -Compress'],
   { encoding: 'utf8', maxBuffer: 1 << 26, windowsHide: true }));

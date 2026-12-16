@@ -43,8 +43,8 @@ per-change timings, reproduction commands and keep/revert decisions. Diff naviga
 measures browser key dispatch through React commit; split-row construction measures
 the model in Node. Neither measures native Git or time to displayed pixels.[^experiments]
 
-`npm run bench:fixtures` writes deterministic repositories with `git fast-import`
-(small, 100k-commit/566-ref history, and 10,000 working entries) and, with
+`npm run bench:fixtures` builds synthetic repositories with `git fast-import`
+(small, 100k-commit/566-ref history, 10,000 working entries and a 20,000-line diff) and, with
 `--real`, clones git/git. Every fixture's `origin` fetches from itself, so
 background fetches finish locally without changing what the apps draw.[^fixtures]
 
@@ -56,10 +56,24 @@ Tauri commands inside the per-request deadline, counts Git launches with the
 test-only spawn counter, and records raw `git` floors for status and the first
 200 history entries. It covers native reads only: no IPC, React rendering, WSL
 or SSH.[^backend][^harness]
+First invocations are retained separately from warm samples. The table shows
+the last warm launch count; JSON retains each count, Git version and graph
+status. Repository or scenario errors fail the run. Earlier scenarios
+may already have warmed the filesystem. `--full-history` pages until there is
+no cursor and verifies each count against a separate walk of the visible tips
+and HEAD, excluding the stash index. This checks cardinality, not ordering.
+Each page has its own request deadline; no UI accumulates the returned rows.
+Raw Git comparisons use the native read environment and skip Gitty parsing.
+
+The [Windows G2-01 measurements](../performance-experiments.md#windows-baseline--2026-12-16-g2-01)
+separate fresh-process desktop readiness from backend page and full-walk
+latency. On the synthetic 100,300-commit history, the graph helped the first
+page but not the complete walk. Do not extrapolate to cold OS caches or SSH.
+
 `tabOpenTotal` includes open plus the combined snapshot/history read, including
 automatic paging to HEAD (up to 2,000 rows). `historyFirstPage` remains exactly the
 standalone 200-row history request, so these scenarios measure different scopes.[^harness]
-`snapshotHistoryRefresh` measures changed refs while retaining a near-top target;
+`snapshotHistoryRefresh` forces a fresh read with a near-top target without moving refs;
 `commitEditEligibility` measures the deferred containment check separately from
 `commitDetail`, so moving work off the rendering path is not reported as eliminating it.[^harness]
 
@@ -169,6 +183,17 @@ as the scroll sample.
 These measurements include automation overhead and exclude display presentation
 and GitCraft. Rows may exist before the graph canvas has matching layout; the
 readiness check requires both.[^windows-history][^windows-history-build][^windows-history-test]
+
+`--workspace` instead measures one and two loaded tabs, then checks the
+original selection on return. A separate native open/close registers the
+second copy in Recents before the first memory sample. Fresh WebView profiles
+do not reset native benchmark recents. CPU is a percentage of one logical core
+for matching live PIDs and creation times in both snapshots; detached or
+short-lived processes can be missed. Tauri IPC samples include command work;
+JSON size is estimated by re-encoding the response, not measured wire bytes.
+The [local remote benchmark](../../scripts/bench/remote.py) times real stdio
+fetch and push against a disposable bare repository. It does not measure
+network latency, sign-in or SSH repository sessions.[^clients][^windows-history]
 
 On 2026-11-20, the Windows 11 Enterprise build 26300 Hyper-V VM (AMD EPYC
 9V74, 4 guest cores / 8 logical processors, 32 GiB) ran Gitty's release history

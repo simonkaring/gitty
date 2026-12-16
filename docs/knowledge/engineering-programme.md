@@ -18,8 +18,8 @@ sources:
 
 # Engineering programme
 
-Phase 1 complete. Phase 2 is ready to start with G2-01. Read
-[maintenance](maintenance.md) and inspect the checkout before benchmarking.
+Phases 1 and 2 complete on Windows. Phase 3 is ready to start with G3-01.
+Read [maintenance](maintenance.md) and inspect the checkout before starting.
 Priority P0 precedes P1. Proposed needs evidence;
 Ready has a bounded check; In progress has an owner; Implemented awaits review;
 Verified requires executed acceptance checks and independent review in the
@@ -292,18 +292,50 @@ credentials and packaged desktop runtime remain untested here.
 
 ## Phase 2
 
-- G2-01 P1 Ready after Phase 1: repeat [benchmarks](performance-benchmarks.md) by
+- G2-01 P1 Verified after Phase 1: repeat [benchmarks](performance-benchmarks.md) by
   fixture, Git version and commit-graph state. Separate cold/warm, graph-ready
   vs complete, process memory/CPU, IPC, remote and multi-tab costs. Historical
   M1 Pro 100k fixture: 503 ms first 200, **not** full history. Profile before
   changing the existing spool, [incremental worker](../../src/graph/layout.worker.ts),
   batched reads, caches, Git engine or index.
 
-## Later gates (Deferred)
+[Windows results and decisions](../performance-experiments.md#windows-baseline--2026-12-16-g2-01):
+on Git 2.56.0.windows.4, commit-graph off / on, 100,300 commits:
+first page 902 / 389 ms, keyboard-ready desktop 2,664 / 2,278 ms, complete
+native history 27.73 / 27.93 s (509 direct Git launches). Independent
+measurement and security reviews required isolated raw Git reads, separate
+first and warm counts, and nonzero exits on partial failures. Re-review
+accepted the fixes; an independent reviewer checked the four fixtures, both
+desktop series, graph equivalence and local remote samples. Another verifier
+ran the release CLI remote fixture. Profile per-page process lifetime and
+wide status hashing before changing production code.
 
-- G3-01 P1 after Phase 2: compare [zero-install SSH](ssh-remote-repositories.md)
+Verification: a redirected Git environment left the sentinel index byte-for-byte
+unchanged. A path containing a semicolon and space returned three rows with a
+stash; a missing second repository failed the same run and preserved JSON.
+Release CLI and benchmark desktop builds, 72 focused UI/model tests, two
+Node tests, Rust check and formatting passed. Clippy reported ten existing
+warnings. Fresh-process measurements used a disconnected WebView2 session;
+OS-cold caches, physical presentation and live SSH are outside these results.
+
+The six-thread Windows Rust workspace rerun passed (400 passed, 3 ignored).
+An earlier `operations_switch_origin_creates_tracking_branch_and_preserves_existing_local`
+run refused `origin/HEAD` with `staleOperation` instead of `invalidReference`.
+It passed unchanged in isolation and in the full rerun; the cause remains
+unconfirmed. The independent whole-phase audit found no remaining blockers.
+
+Platform schedule: finish the phase sequence on Windows, then run native
+Linux and macOS verification across all phases. Prior cross-platform results
+remain historical evidence only.
+
+## Phase 3
+
+- G3-01 P1 Ready after Phase 2: compare [zero-install SSH](ssh-remote-repositories.md)
   with the [existing helper plan](../remote-hosting.md); prove negotiated
   restricted stdio, watch/reconnect and multi-client safety before remote writes.
+
+## Later gates (Deferred)
+
 - G4-01 P1 after Phase 3: offline review checkpoints must invalidate changed
   files; keep Git patches authoritative. Defer provider assistance until
   deterministic review works and transmission is explicitly authorized.

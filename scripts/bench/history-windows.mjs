@@ -6,8 +6,9 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { benchDir, median, ms, parseArgs, table, webviewEndpoint } from './common.mjs';
+import { families } from './clients-windows.mjs';
 
-const graphSelector = '[role=listbox][aria-label="Commit history"]';
+const graphSelector = '[role=tabpanel]:not([hidden]) [role=listbox][aria-label="Commit history"]';
 const repoName = 'large-history';
 
 // Runs inside the shipped WebView. Only count rows backed by the rendered
@@ -39,21 +40,40 @@ const git = (repo, args) => execFileSync('git', args, {
   cwd: repo, env: gitEnvironment, encoding: 'utf8', windowsHide: true, timeout: 120_000,
 }).trim();
 
-async function measure({ exe, fixture, root, target, timeout, indexed }) {
+async function idleSample(pid) {
+  await delay(2000);
+  const [before] = families([pid]);
+  const start = performance.now();
+  await delay(5000);
+  const [after] = families([pid]);
+  const elapsedMs = performance.now() - start;
+  let cpu100ns = 0;
+  for (const [id, time] of after.cpu) {
+    if (before.cpu.has(id)) cpu100ns += time - before.cpu.get(id);
+  }
+  return { privateBytes: after.privateBytes, processes: after.processes, elapsedMs, cpuPercent: cpu100ns / (100 * elapsedMs) };
+}
+
+async function measure({ exe, fixture, root, target, timeout, indexed, workspace }) {
   const sample = await mkdtemp(join(root, 'history-'));
   let child, browser, exited;
   try {
-    const repo = join(sample, 'repo');
     const profile = join(sample, 'webview');
-    await mkdir(repo);
     // A mirror preserves all branch/tag tips. Convert only the private copy
     // to a working repository; remove the remote to keep auto-fetch out.
-    git(repo, ['clone', '--mirror', '--no-hardlinks', '--quiet', fixture, '.git']);
-    git(repo, ['config', '--remove-section', 'remote.origin']);
-    git(repo, ['config', 'core.bare', 'false']);
-    git(repo, ['config', 'core.commitGraph', String(indexed)]);
-    git(repo, ['reset', '--hard', '--quiet', 'HEAD']);
-    if (indexed) git(repo, ['commit-graph', 'write', '--reachable']);
+    async function copy(name) {
+      const repo = join(sample, name);
+      await mkdir(repo);
+      git(repo, ['clone', '--mirror', '--no-hardlinks', '--quiet', fixture, '.git']);
+      git(repo, ['config', '--remove-section', 'remote.origin']);
+      git(repo, ['config', 'core.bare', 'false']);
+      git(repo, ['config', 'core.commitGraph', String(indexed)]);
+      git(repo, ['reset', '--hard', '--quiet', 'HEAD']);
+      if (indexed) git(repo, ['commit-graph', 'write', '--reachable']);
+      return repo;
+    }
+    const repo = await copy('repo');
+    const second = workspace ? await copy('second') : null;
     const oldHead = git(repo, ['rev-parse', 'HEAD']);
     const branch = git(repo, ['symbolic-ref', 'HEAD']);
     const tree = git(repo, ['rev-parse', 'HEAD^{tree}']);
@@ -109,8 +129,55 @@ async function measure({ exe, fixture, root, target, timeout, indexed }) {
     const state = await waitGraph(s => s.head?.endsWith(oldHead) && s.selected);
     const graphRowsMs = performance.now() - started;
     await graph.press('ArrowDown');
-    await waitGraph(s => s.selected && s.selected !== state.selected);
+    const moved = await waitGraph(s => s.selected && s.selected !== state.selected);
     const usableMs = performance.now() - started;
+
+    if (workspace) {
+      // Register only this sample's second repo in the benchmark app's recents.
+      const recentPath = await page.evaluate(async path => {
+        const api = window.__TAURI_INTERNALS__;
+        const { session } = await api.invoke('repository_open', { location: { kind: 'native', path } });
+        await api.invoke('repository_close', { handle: session.handle });
+        return session.location.path;
+      }, second);
+      const oneTab = await idleSample(child.pid);
+      const tabs = page.locator('.repository-tab-select');
+      const original = await tabs.first().getAttribute('id');
+      await page.getByRole('button', { name: 'New tab', exact: true }).click();
+      const recent = page.locator('.start-item').getByText(recentPath, { exact: true });
+      await recent.waitFor();
+      const opening = performance.now();
+      await recent.click();
+      await waitGraph(s => s.head?.endsWith(oldHead) && s.selected === s.head);
+      const secondTabMs = performance.now() - opening;
+      if (await tabs.count() !== 2 || await tabs.last().getAttribute('aria-selected') !== 'true') throw new Error('Second tab not active');
+      const twoTabs = await idleSample(child.pid);
+      const switching = performance.now();
+      await tabs.first().click();
+      await waitGraph(s => s.head === state.head && s.selected === moved.selected);
+      const returnMs = performance.now() - switching;
+      if (await tabs.first().getAttribute('id') !== original || await tabs.first().getAttribute('aria-selected') !== 'true') throw new Error('Original tab not active');
+      const ipc = await page.evaluate(async path => {
+        const api = window.__TAURI_INTERNALS__;
+        const { session: { handle } } = await api.invoke('repository_open', { location: { kind: 'native', path } });
+        try {
+          const samples = [];
+          for (let i = 0; i < 6; i++) {
+            const start = performance.now();
+            await api.invoke('app_launch_path');
+            const sent = performance.now();
+            const result = await api.invoke('repository_history', { handle, limit: 200, cursor: null, query: {} });
+            const end = performance.now();
+            if (result.commits.length !== 200) throw new Error('Expected 200 commits');
+            samples.push({ trivialMs: sent - start, historyMs: end - sent, bytes: new TextEncoder().encode(JSON.stringify(result)).length });
+          }
+          return samples;
+        } finally {
+          await api.invoke('repository_close', { handle });
+        }
+      }, second);
+      return { graphRowsMs, usableMs, oneTab, twoTabs, secondTabMs, returnMs, ipc };
+    }
 
     let loaded = state;
     const pages = [];
@@ -193,12 +260,13 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) return console.log(`npm run bench:history:windows -- [--gitty target/release/gitty-bench.exe]
   [--dir fixture-and-output-root] [--repo path] [--runs 3] [--rows 2000] [--timeout 45]
-  [--commit-graph off|on|both]
+  [--commit-graph off|on|both] [--workspace]
 
 Uses a disposable copy of --repo (default: the generated large-history fixture) and a fresh
 WebView2 profile per run. Build gitty-bench.exe with src-tauri/tauri.bench.conf.json.`);
   if (process.platform !== 'win32') throw new Error('This benchmark requires Windows and WebView2.');
   for (const [key, value] of Object.entries(args)) {
+    if (key === 'workspace' && value === true) continue;
     if (!['gitty', 'dir', 'repo', 'runs', 'rows', 'timeout', 'commit-graph'].includes(key) || typeof value !== 'string') {
       throw new Error(`Unknown option or missing value: --${key}`);
     }
@@ -226,15 +294,17 @@ WebView2 profile per run. Build gitty-bench.exe with src-tauri/tauri.bench.conf.
   const report = {
     date: new Date().toISOString(), app: exe, sha256: createHash('sha256').update(await readFile(exe)).digest('hex'),
     machine: { windows: release(), arch: arch(), cpu: cpus()[0]?.model.trim(), logicalProcessors: cpus().length, memoryBytes: totalmem() },
-    git: git(dir, ['--version']), settings: { fixture, commits, runs, target, timeout, mode }, results: [],
+    git: git(dir, ['--version']), settings: { fixture, commits, runs, target, timeout, mode, workspace: !!args.workspace }, results: [],
   };
   try {
     for (let run = 0; run <= runs; run++) {
       for (const indexed of run % 2 ? [...modes].reverse() : modes) {
         console.log(`Commit-graph ${indexed ? 'on' : 'off'} · ${run ? `run ${run}` : 'warm-up'}`);
-        const result = await measure({ exe, fixture, root, target, timeout, indexed });
-        console.log(`  Usable ${ms(result.usableMs)}; ${result.deepRows} rows in ${ms(result.pagingMs)}; refresh ${ms(result.refreshMs)}`);
+        const result = await measure({ exe, fixture, root, target, timeout, indexed, workspace: args.workspace });
+        console.log(args.workspace ? `  Second tab ${ms(result.secondTabMs)}; back ${ms(result.returnMs)}` :
+          `  Usable ${ms(result.usableMs)}; ${result.deepRows} rows in ${ms(result.pagingMs)}; refresh ${ms(result.refreshMs)}`);
         if (run) report.results.push({ indexed, run, ...result });
+        else (report.warmups ??= []).push({ indexed, ...result });
       }
     }
   } finally {
@@ -242,7 +312,8 @@ WebView2 profile per run. Build gitty-bench.exe with src-tauri/tauri.bench.conf.
   }
   const path = join(results, `history-windows-${report.date.replace(/[:.]/g, '-')}.json`);
   await writeFile(path, JSON.stringify(report, null, 2));
-  const metrics = [['First graph rows', 'graphRowsMs'], ['Usable (keyboard selection)', 'usableMs'],
+  const metrics = args.workspace ? [['Usable (keyboard selection)', 'usableMs'], ['Second tab', 'secondTabMs'], ['Back', 'returnMs']] :
+    [['First graph rows', 'graphRowsMs'], ['Usable (keyboard selection)', 'usableMs'],
     ['Load older pages', 'pagingMs'], ['Jump to loaded tail', 'jumpMs'], ['Idle frame gap p95', 'idleP95Ms'], ['Deep scroll frame gap p95', 'scrollP95Ms'],
     ['External ref update → new HEAD row', 'refreshMs']];
   console.log(table(['Median', ...modes.map(indexed => `Commit-graph ${indexed ? 'on' : 'off'}`)],
