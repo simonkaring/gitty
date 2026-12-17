@@ -4,7 +4,8 @@ use crate::{
     repository::{resolve, string, validate_path, Repository},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::{borrow::Cow, collections::HashMap};
 
 const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -290,9 +291,11 @@ impl Repository {
         let before = if actionable { index()? } else { vec![] };
         let mut modified = false;
         let mut image = None;
+        let mime = image_mime(path);
+        let mut reviewable = mime.is_none() && !matches!(spec, DiffSpec::Conflict);
         let bytes = if matches!(spec, DiffSpec::Untracked) {
             self.require_untracked(path)?;
-            if let Some(mime) = image_mime(path).filter(|_| images) {
+            if let Some(mime) = mime.filter(|_| images) {
                 image = Some(ImageDiff {
                     before: None,
                     after: self.image_side(path, None, true),
@@ -315,20 +318,21 @@ impl Repository {
                     })?
             };
             let old_path = file.old_path.as_deref().unwrap_or(path);
-            if images && !matches!(spec, DiffSpec::Conflict) {
-                let old_mime = image_mime(old_path);
-                let new_mime = image_mime(path);
-                if old_mime.is_some() || new_mime.is_some() {
-                    image = Some(ImageDiff {
-                        before: self.image_side(old_path, Some(&file.before), false),
-                        after: self.image_side(
-                            path,
-                            Some(&file.after),
-                            matches!(spec, DiffSpec::Unstaged),
-                        ),
-                        source_diff: [old_mime, new_mime].contains(&Some("image/svg+xml")),
-                    });
-                }
+            let old_mime = file.old_path.as_deref().and_then(image_mime);
+            reviewable &= old_mime.is_none() && file.status != "U" && !file.binary;
+            if images
+                && !matches!(spec, DiffSpec::Conflict)
+                && (old_mime.is_some() || mime.is_some())
+            {
+                image = Some(ImageDiff {
+                    before: self.image_side(old_path, Some(&file.before), false),
+                    after: self.image_side(
+                        path,
+                        Some(&file.after),
+                        matches!(spec, DiffSpec::Unstaged),
+                    ),
+                    source_diff: [old_mime, mime].contains(&Some("image/svg+xml")),
+                });
             }
             modified = file.status == "M" && file.old_path.is_none() && !file.binary;
             let mut a = self.diff_args(spec)?;
@@ -340,11 +344,20 @@ impl Repository {
         };
         // Patch bodies may contain arbitrary blob bytes, unlike paths. Replacement characters are display-only.
         let (mut diff, bytes, patch_available) = match bytes {
-            Ok(bytes) => (
-                parse_patch(path, &String::from_utf8_lossy(&bytes))?,
-                bytes,
-                true,
-            ),
+            Ok(bytes) => {
+                let raw = String::from_utf8_lossy(&bytes);
+                let mut diff = parse_patch(path, &raw)?;
+                if reviewable
+                    && !diff.binary
+                    && !diff.truncated
+                    && !diff.hunks.is_empty()
+                    && matches!(raw, Cow::Borrowed(_))
+                    && !bytes.contains(&0)
+                {
+                    diff.review_fingerprint = Some(format!("{:x}", Sha256::digest(&bytes)));
+                }
+                (diff, bytes, true)
+            }
             Err(error) if error.code == "outputLimit" && image.is_some() => {
                 let mut diff = parse_patch(path, "")?;
                 diff.truncated = true;
@@ -526,6 +539,7 @@ pub fn parse_patch(path: &str, raw: &str) -> Result<FileDiff> {
         binary,
         truncated,
         hunk_action: None,
+        review_fingerprint: None,
         image: None,
         message: if metadata.is_empty() {
             None

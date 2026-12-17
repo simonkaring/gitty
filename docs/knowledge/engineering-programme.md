@@ -18,7 +18,7 @@ sources:
 
 # Engineering programme
 
-Phases 1–3 complete on Windows. Next: G4-01 offline review checkpoints.
+Phases 1–4 complete on Windows. G5-01 is ready.
 Read [maintenance](maintenance.md) and inspect the checkout before starting.
 Priority P0 precedes P1. Proposed needs evidence;
 Ready has a bounded check; In progress has an owner; Implemented awaits review;
@@ -359,12 +359,37 @@ re-review found no remaining blockers. Reserve `--remote-read-only` anywhere
 in `serve` arguments to prevent accidental unrestricted startup; prefix a
 same-named accounts file with `./` as documented in the backend contract.
 
-## Later gates
+## Phase 4
 
-- G4-01 P1 Ready after Phase 3: offline review checkpoints must invalidate changed
+- G4-01 P1 Verified after Phase 3: offline review checkpoints must invalidate changed
   files; keep Git patches authoritative. Defer provider assistance until
   deterministic review works and transmission is explicitly authorized.
-- G5-01 P1 Deferred until after Phase 4: verify provider parity (Azure DevOps first), keyboard
+
+[Offline checkpoints](split-diff-review.md) compare exact Git patch digests
+at preview time. No provider request, write token, extra Git process or
+repository-wide scan is involved. Verify by reopening a marked file, editing
+it externally, refreshing and checking both the mark and Git state.
+
+Windows release microbenchmark (101 samples per size, in-memory non-NUL
+buffers): NUL scan, SHA-256 and hex formatting medians were 45 µs at
+64 KiB, 652 µs at 1 MiB and 2,596 µs at 4 MiB. This isolates digest
+cost, excluding Git reads, parsing, storage and rendering. A separate
+headless Chromium exercise of parse, validation, map update and synchronous
+localStorage write at 256 entries (48,275 characters, 101 batches of 10)
+measured 0.39 ms median per update, 0.47 ms p95, excluding React and disk flush.
+
+Windows checks: build, 576 Vitest tests, Rust workspace check, formatting
+and 23 focused Rust tests passed. Core Clippy completed with existing
+warnings. Independent review identified a parent-switch render loop;
+memoization and a stateful merge-parent regression fixed it. The final
+inspector suite (16 tests), build and independent re-review passed.
+Full Rust workspace: 405 passed, 3 ignored. All 17 real-Git Chromium tests
+passed after bounded Windows fixture cleanup retries and an exact staged-row
+assertion with optional Git locks disabled in the test observer. The original
+failure showed index lock contention; the lock holder was not confirmed.
+
+## Phase 5
+- G5-01 P1 Ready after Phase 4: verify provider parity (Azure DevOps first), keyboard
   and workspace restoration, signed upgrade and rollback on each desktop OS.
 
 [^search]: `Service::mutate_inner` and `Repository::search_with`.

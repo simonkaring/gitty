@@ -613,9 +613,10 @@
 }
 .diff-view-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 6px 16px;
   min-height: 48px;
   padding: 6px 12px 6px 20px;
   background: var(--sidebar);
@@ -624,6 +625,7 @@
 }
 .diff-view-file {
   display: flex;
+  flex: 1 1 100px;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -640,10 +642,13 @@
 }
 .diff-view-actions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
 }
+.diff-reviewed[aria-pressed="true"],
 .diff-stage-btn.stage {
   border-color: var(--accent);
   color: var(--accent-text);

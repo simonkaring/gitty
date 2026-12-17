@@ -1,17 +1,63 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RepositorySession } from '../model/repository';
 import { NativeInspector, SELECTION_DEBOUNCE_MS } from './NativeInspector';
 import type { MutationOutcome } from '../model/workflow';
 
-type Args = { oid?: string; spec?: { oid?: string } };
+type Args = { oid?: string; spec?: { oid?: string; parent?: string; kind?: string }; path?: string };
 const mocks = vi.hoisted(() => ({ native: vi.fn<(command: string, args: Args) => Promise<unknown>>() }));
 vi.mock('../model/native', async importOriginal => ({ ...await importOriginal<typeof import('../model/native')>(), native: mocks.native }));
 
 const commit = (id: string, subject: string) => ({ id, parents: ['p1'], subject, body: '', author: 'Ada Lovelace', email: 'ada@example.com', timestamp: 1 });
 const files = [{ path: 'src/a.ts', oldPath: null, status: 'M', additions: 1, deletions: 0, binary: false }];
+
+it('normalizes first-parent checkpoint scope without changing the Git diff spec', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mocks.native.mockImplementation(async (command, args) => {
+    if (command === 'repository_commit') return { ...commit(args.oid!, 'Merge'), parents: ['p1', 'p2'] };
+    if (command === 'repository_diff') return { path: args.path, hunks: [], binary: false, truncated: false };
+    return files;
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const activeCalls = { count: 0, latest: null as { reviewSpec?: unknown } | null };
+  const props = { session: { handle: 'h', head: null } as unknown as RepositorySession, selected: 'merge', revision: 0, stateRevision: 0, base: '', target: '', onJump() {}, onBase() {}, onTarget() {}, onSwap() {}, onClear() {}, onClose() {}, activePath: null };
+  function Harness() {
+    const [, setActive] = useState<unknown>(null);
+    const onActiveDiffChange = useCallback((value: { reviewSpec?: unknown } | null) => {
+      activeCalls.count++;
+      activeCalls.latest = value;
+      if (activeCalls.count > 20) throw new Error('active diff effect looped');
+      setActive(value);
+    }, []);
+    return <NativeInspector {...props} onActiveDiffChange={onActiveDiffChange} />;
+  }
+  const render = () => act(async () => { root.render(<Harness />); });
+  const latestReviewSpec = () => activeCalls.latest?.reviewSpec;
+  const chooseParent = (value: string) => act(async () => {
+    const select = host.querySelector('select')!;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  try {
+    await render();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.file-row')!.click(); });
+    const implicitFirst = latestReviewSpec();
+    expect(implicitFirst).toEqual({ kind: 'commit', oid: 'merge' });
+
+    await chooseParent('p2');
+    expect(latestReviewSpec()).toEqual({ kind: 'commit', oid: 'merge', parent: 'p2' });
+    expect(mocks.native.mock.calls.some(([, args]) => args.spec?.parent === 'p2')).toBe(true);
+
+    await chooseParent('p1');
+    expect(latestReviewSpec()).toEqual(implicitFirst);
+    expect(mocks.native.mock.calls.some(([, args]) => args.spec?.parent === 'p1')).toBe(true);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
 
 it('shows placeholders only on first load, then keeps the previous commit in place until the next one lands', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

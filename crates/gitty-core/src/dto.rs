@@ -275,6 +275,9 @@ pub struct FileDiff {
     pub truncated: bool,
     pub message: Option<String>,
     pub hunk_action: Option<HunkAction>,
+    /// SHA-256 of the full text patch for review checkpoints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_fingerprint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageDiff>,
 }

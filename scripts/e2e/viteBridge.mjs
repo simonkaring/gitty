@@ -466,7 +466,9 @@ export function gittyTestBridge() {
                 eventClients.delete(client);
               }
             }
-            await rm(canonicalSandbox, { recursive: true, force: true });
+            await rm(canonicalSandbox, {
+              recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0,
+            });
             stderrTail = stderrTail.replaceAll(fixtureTokens.get(body.fixtureId), '[redacted]');
             fixtures.delete(body.fixtureId);
             fixtureTokens.delete(body.fixtureId);

@@ -91,6 +91,8 @@ async function git(root: string, ...args: string[]) {
       GIT_CONFIG_GLOBAL: resolve(home, 'gitconfig'),
       GIT_CONFIG_SYSTEM: resolve(home, 'system-gitconfig'),
       GIT_CONFIG_NOSYSTEM: '1',
+      // Status polling must not take index.lock while the UI stages a file.
+      GIT_OPTIONAL_LOCKS: '0',
     },
   });
   return stdout.trimEnd();
@@ -131,8 +133,8 @@ test('renders a real repository, stages and commits through the UI, and preserve
 
   const workRow = page.getByRole('option', { name: /Working changes/ });
   await workRow.click();
-  await page.getByRole('button', { name: 'Stage tracked.txt' }).click();
-  await expect(page.getByRole('button', { name: 'Staged: tracked.txt' })).toBeVisible();
+  await page.getByRole('button', { name: 'Stage tracked.txt', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Staged: tracked.txt', exact: true })).toBeVisible();
   await expect.poll(() => git(data.root, 'status', '--porcelain=v1')).toMatch(/^M  tracked\.txt/m);
 
   expect(data.fixtureId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -247,6 +249,44 @@ test('stale discard preserves external edits, then a fresh review discards only 
   await expect.poll(() => readFile(resolve(data.root, 'tracked.txt'), 'utf8')).toBe('base content\nstable line\n');
   await expect.poll(() => readFile(resolve(data.root, 'keep-untracked.txt'), 'utf8').then(() => true).catch(() => false)).toBe(false);
   expect(await git(data.root, 'status', '--porcelain=v1')).toBe('');
+});
+
+test('a keyboard review checkpoint survives reopening the diff and resets on an external edit', async ({ page }) => {
+  const { root } = await fixture(page);
+  const tracked = resolve(root, 'tracked.txt');
+  const snapshot = async () => ({
+    index: await git(root, 'ls-files', '--stage'),
+    status: await git(root, 'status', '--porcelain=v1'),
+    tracked: await readFile(tracked, 'utf8'),
+    untracked: await readFile(resolve(root, 'keep-untracked.txt'), 'utf8'),
+  });
+  const before = await snapshot();
+  const file = page.getByRole('button', { name: 'Unstaged: tracked.txt' });
+  const reviewed = page.getByRole('button', { name: 'Reviewed', exact: true });
+  await page.getByRole('option', { name: /Working changes/ }).click();
+  await file.click();
+  await expect(reviewed).toBeEnabled();
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'false');
+  await reviewed.press('Space');
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'true');
+  await reviewed.press('Enter');
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'false');
+  await reviewed.press('Space');
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Close diff and show tree' }).click();
+  await expect(reviewed).toBeHidden();
+  await file.click();
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'true');
+  expect(await snapshot()).toEqual(before);
+
+  const edited = `${before.tracked}external edit after checkpoint\n`;
+  await writeFile(tracked, edited);
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText('external edit after checkpoint')).toBeVisible();
+  await expect(reviewed).toBeEnabled();
+  await expect(reviewed).toHaveAttribute('aria-pressed', 'false');
+  expect(await snapshot()).toEqual({ ...before, tracked: edited });
 });
 
 test('partial line staging preserves unrelated staged content and unstaged working bytes', async ({ page }) => {

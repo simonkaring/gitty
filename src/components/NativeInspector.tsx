@@ -114,6 +114,11 @@ export function NativeInspector({
 
   const validParent = detail?.id === selected && detail.parents.includes(parent) ? parent : undefined;
   const spec = useMemo(() => inspectorSpec(selected, 'unstaged', base, target, validParent), [base, target, selected, validParent]);
+  // The implicit and explicit first-parent forms address the same patch; keep
+  // the actual request spec intact, but give local review checkpoints one key.
+  const reviewSpec = useMemo(() => validParent && validParent === detail?.parents[0]
+    ? inspectorSpec(selected, 'unstaged', base, target)
+    : spec, [base, target, selected, validParent, detail?.parents[0], spec]);
   const comparing = spec.kind === 'compare';
   /** The selection last handed to the backend, to tell a changed selection (debounced) from a refetch of the same one. */
   const dispatched = useRef<{ handle: string; selected: string } | null>(null);
@@ -185,11 +190,13 @@ export function NativeInspector({
     }
     onActiveDiffChange({
       path,
+      reviewSpec,
+      reviewRevision: stateRevision,
       diff: currentPreview?.diff ?? null,
       loading: !currentPreview && !error,
       error: diffError,
     });
-  }, [path, currentPreview, error, diffError, onActiveDiffChange]);
+  }, [path, currentPreview, error, diffError, reviewSpec, stateRevision, onActiveDiffChange]);
 
   useEffect(() => {
     let live = true;

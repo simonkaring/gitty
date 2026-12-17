@@ -292,11 +292,13 @@ describe('stable staging updates', () => {
       await render(1);
       expect(latest().diff).toBe(diff);
       expect(latest().busy).toBe(true);
+      expect(latest().reviewSpec).toBeUndefined();
       await act(async () => { latest().onHunk?.({ kind: 'stage_hunk', path: 'edited', hunkIndex: 0, fingerprint: 'backend-token' }); });
       expect(onMutation).not.toHaveBeenCalled();
       const refreshed = { ...diff, hunkAction: { fingerprint: 'new-token', reason: null } };
       await act(async () => { finish(refreshed); });
       expect(latest().diff).toBe(refreshed);
+      expect(latest()).toMatchObject({ reviewRevision: 1, reviewSpec: { kind: 'unstaged' } });
       expect(latest().busy).toBe(false);
       await click(host.querySelector('[aria-label="Unstaged: other"]'));
       expect(latest().diff).toBeNull();

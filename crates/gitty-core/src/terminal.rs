@@ -256,6 +256,7 @@ impl Repository {
                 truncated: true,
                 message: None,
                 hunk_action: None,
+                review_fingerprint: None,
                 image: None,
             },
             Err(error) => return Err(error),

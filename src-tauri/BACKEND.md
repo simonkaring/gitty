@@ -252,6 +252,11 @@ When `lineIndices` is supplied to `repository_stage_hunk` or `repository_unstage
   read complete repository status. The selected index entries are checked before
   and after actionable patch reads, and hunk tokens still fingerprint original
   patch bytes and index entries. Commit/comparison file-list behavior is unchanged.
+- `FileDiff.reviewFingerprint`, when present, is lowercase SHA-256 over the
+  original Git patch bytes, including headers, before display conversion.
+  Complete UTF-8 text patches with hunks qualify; NUL, conflict, binary,
+  image, lossy and truncated previews do not. This optional field is for
+  local review progress only. No mutation accepts it as authorization.
 - Desktop `repository_diff` may also return `FileDiff.image` with `before` and
   `after` versions (nullable for additions/deletions) and a `sourceDiff` flag for
   SVG. Each version carries its path and either a MIME-allowlisted base64 image

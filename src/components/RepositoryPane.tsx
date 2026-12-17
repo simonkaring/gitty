@@ -10,6 +10,7 @@ import { NativeInspector } from './NativeInspector';
 import { NativeSidebar } from './NativeSidebar';
 import { CommandSearchButton, INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH, PaneResizer } from './WorkspaceControls';
 import { DEFAULT_WORKING_DISCLOSURE, DiffPreview, WorkingChanges, type ActiveDiffState, type WorkingDisclosure, type WorkingDisclosureUpdate } from './WorkingChanges';
+import { ReviewCheckpoint } from './ReviewCheckpoint';
 import { ImagePreview } from './ImagePreview';
 import { writeAndRefresh, type MutationOutcome } from '../model/workflow';
 import { remoteAndRefresh } from '../model/remoteFlow';
@@ -836,6 +837,10 @@ export function RepositoryPane({ paletteOpen = false, onOpenPalette = () => {}, 
                   {activeDiff.group && <span className="badge" data-tone={GROUP_TONE[activeDiff.group]}>{activeDiff.group}</span>}
                 </div>
                 <div className="diff-view-actions">
+                  {activeDiff.reviewSpec && activeDiff.diff?.path === activeDiff.path &&
+                    activeDiff.reviewRevision === (activeDiff.group ? revision : stateRevision) &&
+                    !activeDiff.busy && !activeDiff.loading && !activeDiff.error && !mutationBusy && !mutationBlocked && !error &&
+                    <ReviewCheckpoint session={state.session} spec={activeDiff.reviewSpec} diff={activeDiff.diff} notify={setNotice} />}
                   {activeDiff.onToggleStage && (
                     <button className={`secondary-button diff-stage-btn ${activeDiff.isStaged ? 'unstage' : 'stage'}`} disabled={mutationBusy || mutationBlocked} onClick={activeDiff.onToggleStage}>
                       {activeDiff.isStaged ? 'Unstage File' : 'Stage File'}

@@ -29,6 +29,8 @@ export type WorkingDisclosureUpdate = (current: WorkingDisclosure) => WorkingDis
 
 export interface ActiveDiffState {
   path: string;
+  reviewSpec?: DiffSpec;
+  reviewRevision?: number;
   group?: WorkingGroup;
   diff: FileDiff | null;
   error?: string;
@@ -161,6 +163,8 @@ export function WorkingChanges({ session, status, revision, busy, mutationBlocke
     onActiveDiffChange({
       path: active.path,
       group: active.group,
+      reviewSpec: currentPreview ? { kind: active.group } : undefined,
+      reviewRevision: revision,
       diff: visiblePreview?.diff ?? null,
       error: visiblePreview?.error,
       loading: !visiblePreview,
@@ -174,7 +178,7 @@ export function WorkingChanges({ session, status, revision, busy, mutationBlocke
       },
       isStaged,
     });
-  }, [active, currentPreview, visiblePreview, busy, blocked, onActiveDiffChange]);
+  }, [active, currentPreview, visiblePreview, busy, blocked, revision, onActiveDiffChange]);
   // The diff pane's stage buttons act through this component, so closing the inspector must close the pane too.
   useEffect(() => () => { onActiveDiffChange?.(null); }, []);
   const composerDraft = amending ? amendDraft ?? { subject: '', body: '' } : draft;

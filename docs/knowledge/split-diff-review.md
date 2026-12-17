@@ -24,6 +24,15 @@ sources:
 
 # Split diff review
 
+[ReviewCheckpoint](../../src/components/ReviewCheckpoint.tsx) compares the
+current Git patch digest against up to 256 marks in local storage, scoped
+to host, worktree, common directory, diff specification and path. Both layouts
+share a mark. A refreshed mismatch removes it; an unavailable preview never
+shows a positive mark. This is patch equality at read time, not continuous
+monitoring or permission to write.[^image-read][^contract]
+See the [component tests](../../src/components/ReviewCheckpoint.test.tsx)
+and [real-Git keyboard test](../../tests/e2e/real-git.spec.ts).
+
 `splitDiffRows` pairs removed and added lines by position within each contiguous
 change block. Context appears on both sides; excess changes get blank counterpart
 cells. Metadata remains a full-width row and terminates a change block. Pairing is

@@ -624,6 +624,68 @@ fn normalized_line_endings_report_status_without_an_empty_preview() {
 }
 
 #[test]
+fn review_fingerprint_hashes_full_patch_and_survives_reopen() {
+    use sha2::{Digest, Sha256};
+
+    let d = init();
+    let path = "review.txt";
+    let file = d.path().join(path);
+    std::fs::write(&file, "before\r\n").unwrap();
+    commit(d.path(), "before review");
+    std::fs::write(&file, "change 1\r\n").unwrap();
+
+    let data = tempfile::tempdir().unwrap();
+    let mut service = Service::new(data.path().into());
+    let state = open(&mut service, d.path());
+    let repo = service.repo(&state.session.handle).unwrap();
+    let spec = DiffSpec::Unstaged;
+    let (_, bytes) = repo.diff_snapshot(&spec, path).unwrap();
+    let expected = format!("{:x}", Sha256::digest(&bytes));
+    let diff = repo.diff(&spec, path).unwrap();
+    assert_eq!(diff.review_fingerprint.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        serde_json::to_value(diff).unwrap()["reviewFingerprint"],
+        expected.as_str()
+    );
+
+    service.close(&state.session.handle).unwrap();
+    let reopened = open(&mut service, d.path());
+    assert_ne!(reopened.session.handle, state.session.handle);
+    let repo = service.repo(&reopened.session.handle).unwrap();
+    let fingerprint = || repo.preview_diff(&spec, path).unwrap().review_fingerprint;
+    assert_eq!(fingerprint().as_deref(), Some(expected.as_str()));
+    std::fs::write(&file, "change 2\r\n").unwrap();
+    assert_ne!(fingerprint().unwrap(), expected);
+}
+
+#[test]
+fn review_fingerprint_omits_empty_lossy_and_truncated_patches() {
+    let d = init();
+    std::fs::write(d.path().join("empty.txt"), "").unwrap();
+    std::fs::write(d.path().join("lossy.txt"), b"\xff\n").unwrap();
+    std::fs::write(d.path().join("large.txt"), "added\n".repeat(20_001)).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let mut service = Service::new(data.path().into());
+    let state = open(&mut service, d.path());
+    let repo = service.repo(&state.session.handle).unwrap();
+    for (path, has_hunks, truncated) in [
+        ("empty.txt", false, false),
+        ("lossy.txt", true, false),
+        ("large.txt", true, true),
+    ] {
+        let diff = repo.diff(&DiffSpec::Untracked, path).unwrap();
+        assert_eq!(!diff.hunks.is_empty(), has_hunks);
+        assert_eq!(diff.truncated, truncated);
+        assert!(!diff.binary);
+        assert!(diff.review_fingerprint.is_none(), "{path}");
+        assert!(serde_json::to_value(diff)
+            .unwrap()
+            .get("reviewFingerprint")
+            .is_none());
+    }
+}
+
+#[test]
 fn desktop_image_diff_uses_the_selected_git_versions() {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
@@ -651,6 +713,7 @@ fn desktop_image_diff_uses_the_selected_git_versions() {
         })
     };
     let sides = |diff: FileDiff| {
+        assert!(diff.review_fingerprint.is_none());
         let image = diff.image.unwrap();
         assert!(image.source_diff);
         (bytes(image.before), bytes(image.after))
@@ -675,7 +738,10 @@ fn desktop_image_diff_uses_the_selected_git_versions() {
         sides(repo.preview_diff(&DiffSpec::Unstaged, path).unwrap()),
         (Some(staged), Some(working.clone()))
     );
-    assert!(repo.diff(&DiffSpec::Staged, path).unwrap().image.is_none());
+    let source = repo.diff(&DiffSpec::Staged, path).unwrap();
+    assert!(source.image.is_none());
+    assert!(!source.hunks.is_empty());
+    assert!(source.review_fingerprint.is_none());
 
     let updated = commit(d.path(), "update logo");
     let renamed = "new logo.svg";
@@ -762,8 +828,11 @@ fn rename_binary_mode_and_unstaged_diff() {
     assert_eq!(renamed.path, new_name);
     assert_eq!(renamed.additions, Some(0));
     assert!(files.iter().find(|e| e.path == "binary").unwrap().binary);
-    assert!(repo.diff(&DiffSpec::Staged, "binary").unwrap().binary);
+    let binary = repo.diff(&DiffSpec::Staged, "binary").unwrap();
+    assert!(binary.binary);
+    assert!(binary.review_fingerprint.is_none());
     let patch = repo.diff(&DiffSpec::Staged, new_name).unwrap();
+    assert!(patch.review_fingerprint.is_none());
     assert!(patch.message.unwrap().contains("rename from"));
     let tip = commit(d.path(), "rename and binary");
     std::fs::write(d.path().join(new_name), "changed\nsecond\nthird\n").unwrap();
@@ -822,11 +891,9 @@ fn conflicts_bare_detached_linked_and_shallow_original_parents() {
     assert!(repo.diff_files(&DiffSpec::Staged).is_ok());
     assert!(repo.diff_files(&DiffSpec::Unstaged).is_ok());
     assert_eq!(repo.diff_files(&DiffSpec::Conflict).unwrap()[0].status, "U");
-    assert!(!repo
-        .diff(&DiffSpec::Conflict, "file")
-        .unwrap()
-        .hunks
-        .is_empty());
+    let conflict = repo.diff(&DiffSpec::Conflict, "file").unwrap();
+    assert!(!conflict.hunks.is_empty());
+    assert!(conflict.review_fingerprint.is_none());
     git(d.path(), &["merge", "--abort"]);
     let others = tempfile::tempdir().unwrap();
     let bare = others.path().join("bare.git");
