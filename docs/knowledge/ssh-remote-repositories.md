@@ -36,6 +36,12 @@ sources:
 
 # SSH repository transport
 
+The [G3-01 comparison](../remote-hosting.md#g3-01-transport-decision)
+keeps this Git-only path as the desktop default. The separate
+[restricted stdio proof](headless-inspection.md) runs in the host working
+directory and requires a fresh session and watcher after reconnect.
+Windows loopback evidence does not establish real-VM or desktop support.
+
 An SSH location (`{kind: "ssh", host, port?, user?, path}`) is a session whose Git runs
 on another machine. `process.rs` wraps every command in one ASCII-only SSH envelope.
 The login shell sees fixed syntax and octal bytes; explicit POSIX `sh` decodes them

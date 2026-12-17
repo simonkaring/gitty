@@ -415,6 +415,44 @@ emits `repository_changed`; WSL/SSH sessions and a watcher that cannot start
 (such as an exhausted inotify limit) report `{active: false, reason}`, so the
 client polls instead.
 
+### Read-only helper preview
+
+`gitty-cli serve --stdio --remote-read-only` is a separate, opt-in profile.
+The host sets the working directory to the trusted native repository root.
+Use exactly those arguments; account and prompt options are incompatible.
+For `serve`, the literal `--remote-read-only` is reserved even where a path
+is expected. Use `--accounts-file ./--remote-read-only` for an ordinary
+server with that filename. This prevents a misplaced option from starting
+an unrestricted server.
+The limits (1 MiB request, 4 MiB response), queue, ID correlation and shutdown rules apply. There
+is no activity stream, SSH launcher or desktop routing.
+
+Before any repository call, send `capabilities` with protocol major 1 and
+exactly `{"profile":"remoteReadOnly","helperVersion":"0.1.0"}` (substitute
+the expected CLI package version). Require the same profile, exact version,
+major and required methods in the reply. A mismatch returns `unsupportedProtocol`;
+repository calls return `handshakeRequired` until the first success. A later
+mismatch does not revoke that success. The reply lists the bounds, methods,
+native location, disabled prompts/accounts and permitted event kinds.
+Version matching is compatibility checking, not authentication.
+
+- `repository_open({})` returns the normal native state. No client path is
+  accepted. Only one successful open per process, including after close.
+  Failed root checks do not consume the slot. The canonical root must match the
+  working directory. Native repository identity is verified at open and
+  before subsequent reads and watch setup, not atomically against external
+  filesystem changes.
+- `repository_watch({handle})`, `repository_snapshot({handle,history?})`,
+  `repository_history({handle,cursor?,limit?,query?})` and
+  `repository_close({handle})` use the standard DTOs. Close also works if
+  identity changed. All other repository and policy operations are denied.
+- Treat `repository_changed` and `events_dropped` as refresh hints. If
+  watching is inactive, poll. On disconnect discard this generation and
+  start a new process, handshake, open, subscribe and take a fresh snapshot.
+  Never auto-replay or silently switch to a different backend.
+
+### Ordinary stdio policies
+
 When started with `--accounts-file PATH`, stdio exposes provider token connection,
 device OAuth start/poll/cancel, and existing account-backed provider operations.
 Token input is accepted only as a bounded JSON request (not a CLI option); it is

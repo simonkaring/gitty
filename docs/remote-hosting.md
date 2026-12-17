@@ -1,8 +1,49 @@
 # Remote hosting
 
-Status: **plan, nothing implemented.** Reviewed by two independent agents (Astra,
-Fable) against the code on 2026-11-27; their blocking objections are folded in below.
+Status: **hosting plan with a restricted stdio proof.** The original plan was
+reviewed on 2026-11-27. Deployment, pairing and helper writes remain planned.
 Existing SSH behavior is documented in [ssh-remote-repositories.md](ssh-remote-repositories.md).
+
+## G3-01 transport decision
+
+| Boundary | Existing Git-only SSH | Read-only helper proof |
+|---|---|---|
+| Startup | System OpenSSH and Git, POSIX `sh` on the host. No Gitty install. | A trusted host starts an exact-version CLI at one native repository root. No automatic installation. |
+| Round trips | SSH per command; Unix can reuse a connection, Windows cannot use ControlMaster. | One persistent byte stream per client and root. Snapshot and paging run Git on the host. |
+| Refresh | Visible SSH tab polls every 30 s, plus focus/manual refresh. | Host watcher sends change hints; take a fresh snapshot after subscribing, on change or event loss, and poll if watch is inactive. |
+| Failure | Existing SSH errors and guarded Git operations. | No protocol downgrade. Drop connection-scoped state, negotiate again, reopen, rewatch and refresh. |
+| Writes | Existing reviewed operations only, with SSH-specific refusals. | No write, credential, prompt, remote-action, discovery or deployment method. |
+
+**Decision:** keep Git-only SSH as the desktop default. Use the helper profile
+to validate the transport boundary before considering a desktop connector.
+It restricts methods for a trusted host and repository; it is not a sandbox.
+Git configuration, filters and filesystem access still run with host authority.
+Host paths are never local shell targets. The client must authenticate the
+host and verify helper provenance independently of version negotiation.
+
+The [stdio contract](../src-tauri/BACKEND.md#read-only-helper-preview)
+and [process tests](../crates/gitty-cli/tests/remote_preview.rs) cover the
+bounded profile. A connection is one generation: correlate replies by ID
+within that generation only, discard late replies/events on disconnect,
+and never transplant handles, cursors or pending work. Subscribe before
+the initial refresh to cover changes between open and watch. A notification
+does not identify a commit. Multiple readers can observe the same worktree;
+this is not evidence that concurrent writers are safe.
+
+On 2026-12-16, a Windows-only disposable SSH loopback check used AsyncSSH
+2.24.2 with ephemeral client and pinned host keys, a fixed command mapped
+to the release CLI, and a fresh Git repository. Two connections observed an
+external commit. After abruptly dropping one transport, a new process
+rejected the old handle and subscribed again. In the confirmation run both
+clients refreshed and had 650 ms of quiet before the second commit; each
+then received a change event and read the new HEAD. A stage request was
+refused. Five warm snapshots with history on three commits had a median of
+**446.6 ms** initially and **900.2 ms** in the confirmation run alongside
+workspace tests. An independent rerun passed at **649.2 ms**. These are
+small, load-sensitive samples measuring the
+whole request, not network overhead or a speedup over Git-only SSH. It
+does not exercise OpenSSH login-shell quoting, an external VM or desktop
+reconnection. Those remain Track A acceptance work.
 
 ## Goal
 
@@ -27,18 +68,19 @@ hole-punched P2P and an end-to-end encrypted relay.
   by default. Offer "use a key instead": with the password once, Gitty installs a
   generated or existing public key and later connections need no password.
 
-## Architecture
+## Planned desktop architecture
 
 One **remote session client** in `src-tauri` talks the existing engine protocol
-(`gitty-cli serve --stdio`, `crates/gitty-core/src/agent.rs`) over a pluggable byte
+(`gitty-cli serve --stdio --remote-read-only` for the preview) over a pluggable byte
 stream: an SSH child's stdio, or an authenticated QUIC/TLS stream from the paired host.
 Both routes share handle mapping, events, reconnect and capability handling.
 
 - The host runs `gitty-cli` with a **remote profile** of `AgentService`: native
   locations only, no SSH/WSL/clone/provider/account/discovery methods, no prompts.
 - **Protocol additions:** display-status and preview-diff variants (the desktop uses
-  `display_status`/`preview_diff`, the agent uses strict `status`/`diff`); a
-  capabilities handshake inside `dispatch` (protocol major, version, methods).
+  `display_status`/`preview_diff`, the ordinary agent uses strict `status`/`diff`).
+  The preview already negotiates capabilities in the stdio reader before
+  admitting requests to `AgentService::dispatch`.
 - **Frontend:** the user still sees an SSH or host location. `src/model/native.ts`
   routes by handle prefix, as for `demo:` handles. Local handle ↔ (connection
   generation, remote handle). Watch and auto-fetch are decided by capability, not by
@@ -94,7 +136,8 @@ Two tracks share phase 0 and the remote session client.
 
 **Track A: SSH (VMs, servers)**
 
-1. **Live SSH helper, opt-in read-only preview.** `gitty-cli` for Linux x86_64/arm64
+1. **Live SSH helper, opt-in read-only preview.** The G3-01 proof covers
+   the host protocol and process lifecycle only. `gitty-cli` for Linux x86_64/arm64
    (keyring feature-gated off so it links without libdbus), installed by hand at
    `~/.gitty/bin/<version>/`. Long-lived SSH child running the remote profile. Existing
    SSH users keep stage and commit on Git-only sessions. Acceptance: an agent commits on

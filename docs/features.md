@@ -4,6 +4,10 @@ The detailed reference behind the [README](../README.md). The backend contract i
 
 ## Workspace
 
+Desktop SSH uses the host's Git installation. The experimental
+[read-only helper](remote-hosting.md#g3-01-transport-decision) is a separate
+CLI protocol preview; opening an SSH tab does not install or select it.
+
 Neutral light and dark themes with a burnt-orange accent, locally bundled **Geist**, **Geist Mono**, and **JetBrains Mono**, and restrained motion (disabled under `prefers-reduced-motion`) give Gitty a consistent visual language. Code size is configurable, and the graph uses aligned 36px rows at 100% interface zoom.
 
 The graph is the main workspace. Select a commit to inspect its files in the right panel, or select the **Working changes** graph entry to review files, stage changes, and compose a commit there. Selecting a file opens its diff in the center pane; close the diff to return to the graph. The repository action toolbar remains above the workspace. Sidebar and inspector widths persist; narrow windows keep both panes in the layout at reduced widths (only one side pane open at a time below 1000px) rather than overlaying the graph and its branch column. When working changes first appear, the graph scrolls their row into view. Search and reference scope sit in the sidebar, with date/path filters in a disclosure; when the sidebar is hidden, these controls move above the main pane. Native search supports the full set of filters; demo search is a simplified text search.

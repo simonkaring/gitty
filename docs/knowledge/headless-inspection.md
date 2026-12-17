@@ -54,6 +54,13 @@ dialogs and OS shell actions remain host-only. See the
 [command matrix](agent-command-matrix.md)
 for every registered desktop operation and its current headless disposition.[^matrix]
 
+The [helper preview](../../src-tauri/BACKEND.md#read-only-helper-preview)
+requires an explicit CLI mode and a matching version/profile handshake. It
+allows one successful host-root open per process, watch, snapshot, history
+and close. The [process tests](../../crates/gitty-cli/tests/remote_preview.rs)
+exercise refusal, external commits and reconnect with two readers. The
+ordinary stdio method registry is broader.[^cli][^dispatcher]
+
 `gitty-cli tui` is a separate interactive frontend over the same engine, not
 a stdio client. It browses one active native-local repository at a time,
 loading pinned history pages and reading diffs on demand. Opening from a

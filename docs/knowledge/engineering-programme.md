@@ -18,7 +18,7 @@ sources:
 
 # Engineering programme
 
-Phases 1 and 2 complete on Windows. Phase 3 is ready to start with G3-01.
+Phases 1–3 complete on Windows. Next: G4-01 offline review checkpoints.
 Read [maintenance](maintenance.md) and inspect the checkout before starting.
 Priority P0 precedes P1. Proposed needs evidence;
 Ready has a bounded check; In progress has an owner; Implemented awaits review;
@@ -330,16 +330,41 @@ remain historical evidence only.
 
 ## Phase 3
 
-- G3-01 P1 Ready after Phase 2: compare [zero-install SSH](ssh-remote-repositories.md)
+- G3-01 P1 Verified after Phase 2: compare [zero-install SSH](ssh-remote-repositories.md)
   with the [existing helper plan](../remote-hosting.md); prove negotiated
   restricted stdio, watch/reconnect and multi-client safety before remote writes.
 
-## Later gates (Deferred)
+The [transport comparison](../remote-hosting.md#g3-01-transport-decision)
+keeps desktop SSH Git-only. The [stdio preview](../../src-tauri/BACKEND.md#read-only-helper-preview)
+negotiates an exact profile/version before opening one host-selected root.
+[Process tests](../../crates/gitty-cli/tests/remote_preview.rs) exercise
+denied methods, changed root, watcher delivery to both clients before and
+after reconnect, stale handles/cursors, and index, ref and file preservation.
+Windows authenticated SSH loopback with two release helpers also observed both
+commits across a forced disconnect. Warm snapshot medians on three commits
+were 446.6 ms initially, 900.2 ms alongside workspace tests and 649.2 ms
+on independent repeat. Both repeat runs drained prior notifications and
+required 650 ms of quiet before the second commit. This proves
+a read-only protocol on a trusted host, not deployment,
+external-VM latency, transparent desktop reconnect or multi-writer safety.
+Helper writes remain disabled. Live VM acceptance belongs to hosting Track A.
 
-- G4-01 P1 after Phase 3: offline review checkpoints must invalidate changed
+Windows checks before the final startup-option hardening: frontend build,
+release CLI build, Rust workspace check, formatting and full Rust workspace
+(403 passed, 3 ignored). CLI/core Clippy completed with existing warnings.
+After hardening, the complete CLI suite passed (43 passed, 1 ignored),
+including leading policy flags with and without ambient askpass. Formatting
+and knowledge validation passed. Independent whole-phase review and targeted
+re-review found no remaining blockers. Reserve `--remote-read-only` anywhere
+in `serve` arguments to prevent accidental unrestricted startup; prefix a
+same-named accounts file with `./` as documented in the backend contract.
+
+## Later gates
+
+- G4-01 P1 Ready after Phase 3: offline review checkpoints must invalidate changed
   files; keep Git patches authoritative. Defer provider assistance until
   deterministic review works and transmission is explicitly authorized.
-- G5-01 P1 after Phase 4: verify provider parity (Azure DevOps first), keyboard
+- G5-01 P1 Deferred until after Phase 4: verify provider parity (Azure DevOps first), keyboard
   and workspace restoration, signed upgrade and rollback on each desktop OS.
 
 [^search]: `Service::mutate_inner` and `Repository::search_with`.

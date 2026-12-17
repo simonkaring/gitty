@@ -28,6 +28,7 @@ pub struct PortableReview {
 /// Restricted, non-interactive repository API for the local agent CLI.
 pub struct AgentService {
     service: Service,
+    preview_opened: Option<std::sync::Mutex<bool>>,
     events: Arc<EventQueue>,
     watchers: Watchers,
     accounts: Option<Arc<crate::provider_accounts::AccountStore>>,
@@ -41,6 +42,26 @@ fn agent_value(value: impl serde::Serialize) -> Result<serde_json::Value> {
 }
 
 impl AgentService {
+    pub const PREVIEW_METHODS: &[&str] = &[
+        "capabilities",
+        "repository_open",
+        "repository_close",
+        "repository_watch",
+        "repository_snapshot",
+        "repository_history",
+    ];
+
+    /// One trusted host process per connection, rooted at its working directory.
+    pub fn remote_preview(data_dir: PathBuf) -> Self {
+        let mut service = Self::new(data_dir);
+        service.preview_opened = Some(false.into());
+        service
+    }
+
+    pub fn is_remote_preview(&self) -> bool {
+        self.preview_opened.is_some()
+    }
+
     pub fn new(data_dir: std::path::PathBuf) -> Self {
         Self::with_accounts(data_dir, None)
     }
@@ -64,6 +85,7 @@ impl AgentService {
         let watcher_events = events.clone();
         Self {
             service: Service::new(data_dir),
+            preview_opened: None,
             watchers: Watchers::new(move |handle| {
                 watcher_events.push("repository_changed", serde_json::json!({"handle":handle}));
             }),
@@ -78,6 +100,9 @@ impl AgentService {
     /// Enables scoped askpass/editor events. No prompt listener is opened by
     /// default; the caller must also route reply requests from its reader thread.
     pub fn with_event_prompts(mut self) -> std::io::Result<Self> {
+        if self.is_remote_preview() {
+            return Err(std::io::Error::other("Remote preview cannot prompt"));
+        }
         let (askpass_listener, askpass) = crate::askpass::bind()?;
         let (editor_listener, editor) = match crate::editor::bind() {
             Ok(bound) => bound,
@@ -165,6 +190,9 @@ impl AgentService {
     /// Installs the process activity sink for this CLI process. The callback is
     /// deliberately opt-in; ordinary one-shot invocations do not emit events.
     pub fn enable_activity_events(&self) {
+        if self.is_remote_preview() {
+            return;
+        }
         let events = self.events.clone();
         process::set_git_log(move |log| events.push("git_command", log));
     }
@@ -190,6 +218,12 @@ impl AgentService {
         method: &str,
         params: serde_json::Value,
     ) -> Result<PortableReview> {
+        if self.is_remote_preview() {
+            return Err(Error::new(
+                "unsupportedOperation",
+                "Remote preview cannot review writes",
+            ));
+        }
         process::request(|| self.review_inner(handle, method, params))
     }
 
@@ -239,6 +273,12 @@ impl AgentService {
     }
 
     pub fn execute_review(&self, review: PortableReview) -> Result<serde_json::Value> {
+        if self.is_remote_preview() {
+            return Err(Error::new(
+                "unsupportedOperation",
+                "Remote preview cannot execute writes",
+            ));
+        }
         process::request(|| self.execute_review_inner(review))
     }
 
@@ -295,6 +335,53 @@ impl AgentService {
 
     pub fn dispatch(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
         process::request(|| {
+            if let Some(opened) = &self.preview_opened {
+                if !Self::PREVIEW_METHODS.contains(&method) || method == "capabilities" {
+                    return Err(Error::new(
+                        "unsupportedOperation",
+                        "Unavailable in remote preview",
+                    ));
+                }
+                if method == "repository_open" {
+                    parse_params::<protocol::Empty>(params)?;
+                    let mut opened = crate::repository::lock(opened)?;
+                    if *opened {
+                        return Err(Error::new("sessionLimit", "Start a new preview connection"));
+                    }
+                    let cwd = std::env::current_dir()?.canonicalize()?;
+                    let path = cwd.to_str().ok_or_else(|| {
+                        Error::new("unsupportedEncoding", "Repository path is not UTF-8")
+                    })?;
+                    let state = self
+                        .service
+                        .open(RepositoryLocation::Native { path: path.into() })?;
+                    let handle = &state.session.handle;
+                    let check = (|| {
+                        if std::fs::canonicalize(&state.session.root)? != cwd {
+                            return Err(Error::new(
+                                "invalidPath",
+                                "Start the helper at the repository root",
+                            ));
+                        }
+                        self.service.repo(handle)?.verify_mutation_target()
+                    })();
+                    if let Err(error) = check {
+                        self.service.close(handle)?;
+                        return Err(error);
+                    }
+                    *opened = true;
+                    return agent_value(state);
+                }
+                // Check identity before using even a read handle after a host-side replacement.
+                let handle = params
+                    .get("handle")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| Error::new("invalidRequest", "A preview handle is required"))?;
+                let repo = self.service.repo(handle)?;
+                if method != "repository_close" {
+                    repo.verify_mutation_target()?;
+                }
+            }
             if matches!(
                 method,
                 "repository_pick"

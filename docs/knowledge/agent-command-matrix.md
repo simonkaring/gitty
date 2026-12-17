@@ -18,9 +18,15 @@ sources:
 
 Source of truth: [`lib.rs`](../../src-tauri/src/lib.rs)'s `generate_handler!`,
 command bodies, `setup`, `on_window_event`, frontend [`native.ts`](../../src/model/native.ts), plus direct
-Tauri usages named below. CLI coverage is intentionally not implied by registration.
+Tauri usages named below. CLI coverage is intentionally not implied by registration.[^tauri][^frontend]
 
 ## Repository operations
+
+The headless column describes ordinary stdio. The separate
+[read-only preview](../../src-tauri/BACKEND.md#read-only-helper-preview)
+allows only `capabilities`, `repository_open` with empty params,
+`repository_watch`, `repository_snapshot`, `repository_history` and
+`repository_close`. Only change and dropped-event notifications are enabled.[^cli][^engine]
 
 | Tauri command | Kind / engine operation | CLI / stdio disposition |
 | --- | --- | --- |
@@ -105,3 +111,8 @@ clone progress to the fixture that owns them, and `git_command` only while a
 single fixture is registered, because activity carries no handle
 (`scripts/e2e/viteBridge.mjs` `publishEvent`). It refuses credentials,
 arbitrary remotes, OS shell actions, and paths outside its disposable fixture.
+
+[^tauri]: Desktop command registration, setup and shutdown.
+[^frontend]: Desktop IPC routing and invocation.
+[^cli]: Stdio negotiation, bounded transport and event dispatch.
+[^engine]: Agent method policies and repository session handling.

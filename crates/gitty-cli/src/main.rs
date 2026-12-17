@@ -41,6 +41,25 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 
 fn call(service: &AgentService, method: &str, params: Value) -> Result<Value, Error> {
+    if service.is_remote_preview() && method == "capabilities" {
+        let version = env!("CARGO_PKG_VERSION");
+        if params != json!({"profile":"remoteReadOnly", "helperVersion":version}) {
+            return Err(Error::new(
+                "unsupportedProtocol",
+                "Remote preview profile or version mismatch",
+            ));
+        }
+        return Ok(json!({
+            "profile": "remoteReadOnly", "helperVersion": version,
+            "protocol": {
+                "major": 1, "maxConcurrentRequests": WORKERS, "maxQueuedRequests": QUEUED_REQUESTS,
+                "maxRequestBytes": MAX_LINE, "maxResponseBytes": MAX_OUTPUT
+            },
+            "methods": AgentService::PREVIEW_METHODS, "locations":["native"],
+            "events":["repository_changed", "events_dropped"],
+            "noninteractive":true, "promptPolicy":"disabled", "accountPolicy":"disabled"
+        }));
+    }
     match method {
         "capabilities" if params.as_object().is_some_and(serde_json::Map::is_empty) => Ok(json!({
             "protocol": {
@@ -269,6 +288,7 @@ fn serve_lines(
         })
     };
     let mut failure = None;
+    let mut negotiated = !service.is_remote_preview();
     loop {
         if stopping.load(Ordering::Acquire) {
             failure = Some("stdio output failed".to_string());
@@ -304,6 +324,19 @@ fn serve_lines(
                                 Err(Error::new(
                                     "unsupportedProtocol",
                                     "Unsupported protocol major version",
+                                )),
+                            ))
+                        } else if service.is_remote_preview() && request.method == "capabilities" {
+                            // Negotiate on the reader: no worker can race ahead of this check.
+                            let result = call(&service, &request.method, request.params);
+                            negotiated |= result.is_ok();
+                            Some(response(id, result))
+                        } else if !negotiated {
+                            Some(response(
+                                id,
+                                Err(Error::new(
+                                    "handshakeRequired",
+                                    "Negotiate remote preview first",
                                 )),
                             ))
                         } else if matches!(
@@ -457,8 +490,18 @@ fn print_json(value: &Value) -> Result<(), Error> {
     .map_err(|error| Error::new("outputTooLarge", error.to_string()))
 }
 
-fn run() -> Result<(), Error> {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+fn run_remote_preview(args: &[String]) -> Result<(), Error> {
+    if args != ["serve", "--stdio", "--remote-read-only"] {
+        return Err(invalid(
+            "Use serve --stdio --remote-read-only without other options",
+        ));
+    }
+    let data = tempfile::tempdir()?;
+    serve(Arc::new(AgentService::remote_preview(data.path().into())))
+        .map_err(|message| Error::new("protocolIo", message))
+}
+
+fn run(mut args: Vec<String>) -> Result<(), Error> {
     if args.first().is_some_and(|arg| arg == "tui") {
         return tui::run(&args[1..]);
     }
@@ -718,6 +761,19 @@ fn emit_error(
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mode = args.first().map(String::as_str);
+    let remote_preview = args.iter().any(|arg| arg == "--remote-read-only") && {
+        // The ordinary parser removes the prompt switch before taking an accounts path.
+        let prompt_index = args.iter().position(|arg| arg == "--allow-prompts");
+        let mut leading = args
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != prompt_index)
+            .map(|(_, arg)| arg.as_str());
+        match leading.next() {
+            Some("--accounts-file") => leading.nth(1) == Some("serve"),
+            command => command == Some("serve"),
+        }
+    };
     if mode == Some("editor") {
         std::process::exit(if gitty_core::helper::editor_from_env(&args).is_ok() {
             0
@@ -726,7 +782,7 @@ fn main() {
         });
     }
     if mode == Some("askpass")
-        || (mode != Some("editor")
+        || (!remote_preview
             && std::env::var_os("GITTY_ASKPASS_PORT").is_some()
             && std::env::var_os("GITTY_ASKPASS_TOKEN").is_some())
     {
@@ -736,8 +792,13 @@ fn main() {
             1
         });
     }
-    let json_output = std::env::args().any(|arg| arg == "--json");
-    if let Err(error) = run() {
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let result = if remote_preview {
+        run_remote_preview(&args)
+    } else {
+        run(args)
+    };
+    if let Err(error) = result {
         let _ = emit_error(
             &error,
             json_output,
