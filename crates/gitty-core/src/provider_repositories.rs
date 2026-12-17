@@ -41,7 +41,7 @@ fn invalid() -> Error {
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]
         .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 8192 && !s.chars().any(char::is_control))
+        .filter(|s| !s.trim().is_empty() && s.len() <= 8192 && !s.chars().any(char::is_control))
         .ok_or_else(invalid)
 }
 
@@ -88,18 +88,43 @@ pub fn organizations(accounts: &AccountStore, account_id: &str) -> Result<Vec<St
         &token,
         "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1",
     )?;
+    let url = accounts_url(&profile)?;
+    let (result, _) = get(&account, &token, url.as_str())?;
+    organization_names(&result)
+}
+
+fn accounts_url(profile: &Value) -> Result<url::Url> {
+    let member = text(profile, "id")?;
+    if uuid::Uuid::parse_str(member).map_or(true, |id| id.is_nil()) {
+        return Err(invalid());
+    }
     let mut url = url::Url::parse("https://app.vssps.visualstudio.com/_apis/accounts").unwrap();
     url.query_pairs_mut()
-        .append_pair("memberId", text(&profile, "id")?)
+        .append_pair("memberId", member)
         .append_pair("api-version", "7.1");
-    let (result, _) = get(&account, &token, url.as_str())?;
-    let mut names: Vec<String> = result["value"]
-        .as_array()
-        .ok_or_else(invalid)?
+    Ok(url)
+}
+
+fn azure_items(result: &Value) -> Result<&[Value]> {
+    let items = result["value"].as_array().ok_or_else(invalid)?;
+    // Both discovery endpoints are unpaged. Check the raw count before filtering.
+    if result
+        .get("count")
+        .is_some_and(|count| count.as_u64() != Some(items.len() as u64))
+        || result.get("error").is_some()
+        || result.get("typeKey").is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(items)
+}
+
+fn organization_names(result: &Value) -> Result<Vec<String>> {
+    let mut names: Vec<String> = azure_items(result)?
         .iter()
         .map(|item| {
             let name = text(item, "accountName")?;
-            organization_name(name)?;
+            organization_name(name).map_err(|_| invalid())?;
             Ok(name.to_string())
         })
         .collect::<Result<_>>()?;
@@ -226,8 +251,8 @@ fn convert(item: &Value, provider: Provider) -> Result<ProviderRepository> {
     }
     clone_url(url.as_str(), provider)?;
     let id = match &item["id"] {
-        Value::String(id) if !id.is_empty() => id.clone(),
-        Value::Number(id) => id.to_string(),
+        Value::String(_) => text(item, "id")?.to_owned(),
+        Value::Number(id) if provider != Provider::AzureDevops => id.to_string(),
         _ => return Err(invalid()),
     };
     Ok(ProviderRepository {
@@ -247,12 +272,10 @@ fn parse_page(
     page: u32,
 ) -> Result<RepositoryPage> {
     let items = if provider == Provider::AzureDevops {
-        &result["value"]
+        azure_items(result)?
     } else {
-        result
-    }
-    .as_array()
-    .ok_or_else(invalid)?;
+        result.as_array().ok_or_else(invalid)?
+    };
     let has_next = match provider {
         Provider::Github => headers
             .get_all("link")
@@ -270,8 +293,13 @@ fn parse_page(
     Ok(RepositoryPage {
         repositories: items
             .iter()
-            .filter(|item| item["isDisabled"] != true)
-            .map(|item| convert(item, provider))
+            .filter_map(|item| match item.get("isDisabled") {
+                Some(Value::Bool(true)) => None,
+                Some(value) if provider == Provider::AzureDevops && !value.is_boolean() => {
+                    Some(Err(invalid()))
+                }
+                _ => Some(convert(item, provider)),
+            })
             .collect::<Result<_>>()?,
         next_cursor: has_next.then(|| (page + 1).to_string()),
     })
@@ -440,6 +468,99 @@ pub fn clone_credential(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn azure_organizations_use_profile_member_id_and_validate_all_names() {
+        let id = "e672cbcc-12df-4470-9da2-1c46e8612a2a";
+        let url = accounts_url(&json!({"id":id,"emailAddress":"ada@example.org"})).unwrap();
+        assert_eq!(
+            url.as_str(),
+            format!(
+                "https://app.vssps.visualstudio.com/_apis/accounts?memberId={id}&api-version=7.1"
+            )
+        );
+        for profile in [json!({}), json!({"id":"bad&ownerId=x"}), json!({"id":null})] {
+            assert_eq!(accounts_url(&profile).unwrap_err().code, "providerApi");
+        }
+        let accounts = json!({"count":3,"value":[
+            {"accountName":"team-b"},{"accountName":"team-a"},{"accountName":"team-b"}
+        ]});
+        assert_eq!(organization_names(&accounts).unwrap(), ["team-a", "team-b"]);
+        let bad = json!({"count":2,"value":[{"accountName":"team-a"},{"accountName":"../bad"}]});
+        assert_eq!(organization_names(&bad).unwrap_err().code, "providerApi");
+        assert_eq!(
+            organization_name("../bad").unwrap_err().code,
+            "invalidRequest"
+        );
+        assert_eq!(
+            list_url(Provider::AzureDevops, Some("team-a"), 1)
+                .unwrap()
+                .as_str(),
+            "https://dev.azure.com/team-a/_apis/git/repositories?api-version=7.1"
+        );
+    }
+
+    #[test]
+    fn azure_discovery_rejects_errors_and_inconsistent_counts_before_filtering() {
+        let page = |body: &Value| parse_page(Provider::AzureDevops, body, &Default::default(), 1);
+        for bad in [
+            json!({"message":"denied","typeKey":"UnauthorizedRequestException"}),
+            json!({"value":[],"count":0,"error":"denied"}),
+            json!({"value":null,"count":0}),
+            json!({"value":[],"count":1}),
+            json!({"value":[{"isDisabled":true}],"count":0}),
+            json!({"value":[],"count":"0"}),
+            json!({"value":[],"count":null}),
+        ] {
+            assert_eq!(organization_names(&bad).unwrap_err().code, "providerApi");
+            assert_eq!(page(&bad).err().unwrap().code, "providerApi");
+        }
+        let empty = json!({"count":0,"value":[]});
+        assert!(organization_names(&empty).unwrap().is_empty());
+        assert!(page(&empty).unwrap().repositories.is_empty());
+        let mut body = json!({"count":2,"value":[{"isDisabled":true},{
+            "id":"repo-id","name":"repo","project":{"name":"Project X"},
+            "remoteUrl":"https://org@dev.azure.com/org/Project%20X/_git/repo"
+        }]});
+        let result = page(&body).unwrap();
+        assert_eq!(result.repositories.len(), 1);
+        assert!(result.repositories[0].private);
+        assert!(result.next_cursor.is_none());
+        body["value"][1]["isDisabled"] = json!("true");
+        assert!(page(&body).is_err());
+        body["value"][1]["isDisabled"] = json!(false);
+        body["value"][1]["project"] = Value::Null;
+        assert!(page(&body).is_err());
+    }
+
+    #[test]
+    fn azure_discovery_preserves_explicit_and_shorthand_clone_urls() {
+        // Reduced from https://learn.microsoft.com/en-us/rest/api/azure/devops/git/repositories/list?view=azure-devops-rest-7.1
+        let body = json!({"count": 3, "value": [
+            {
+                "id": "5febef5a-833d-4e14-b9c0-14cb638f91e6", "name": "AnotherRepository",
+                "project": {"name": "Fabrikam-Fiber-Git"},
+                "remoteUrl": "https://dev.azure.com/fabrikam/Fabrikam-Fiber-Git/_git/AnotherRepository"
+            },
+            {
+                "id": "278d5cd2-584d-4b63-824a-2ba458937249", "name": "Fabrikam-Fiber-Git",
+                "project": {"name": "Fabrikam-Fiber-Git"},
+                "remoteUrl": "https://dev.azure.com/fabrikam/_git/Fabrikam-Fiber-Git"
+            },
+            {
+                "id": "66efb083-777a-4cac-a350-a24b046be6be", "name": "TestGit",
+                "project": {"name": "TestGit"},
+                "remoteUrl": "https://dev.azure.com/fabrikam/_git/TestGit"
+            }
+        ]});
+        let page = parse_page(Provider::AzureDevops, &body, &Default::default(), 1).unwrap();
+        assert_eq!(page.repositories.len(), 3);
+        for (i, repo) in page.repositories.iter().enumerate() {
+            let item = &body["value"][i];
+            assert_eq!(repo.clone_url, item["remoteUrl"]);
+            assert_eq!(repo.project.as_deref(), item["project"]["name"].as_str());
+        }
+    }
 
     #[test]
     fn maps_provider_repository_lists_and_pagination() {

@@ -54,6 +54,49 @@ rendered-browser evidence, not packaged Tauri runtime evidence.
 
 ## Recorded verification
 
+### Windows test-signed desktop rehearsal, 2026-12-17
+
+Windows x64 build 26300, WebView2 159.0.4402.55, Git 2.56.0.windows.4.
+Two local release builds from the engineering checkout used temporary Tauri
+configuration (`app.gitty.rehearsal`, `Gitty Rehearsal`, 0.1.0 and 0.1.1).
+These were development snapshots during G5-01, not tagged releases or a
+test of every final change. The repository version remains 0.1.0.
+
+1. Build with `npm run build` and `cargo build --locked --release -p gitty --bin gitty`
+   for each test version, overriding `TAURI_CONFIG` only for that build.
+   Copy each executable into a disposable directory. Sign the copies with
+   Windows SDK 10.0.26100.0 SignTool, SHA-256, a short-lived test code-signing
+   certificate and private test CA. No roots are installed into Windows.
+2. Verify each embedded Authenticode signature with `signify` 0.9.3 trusting
+   only that CA. Both passed; flipping byte 65,536 in each signed image
+   produced `AuthenticodeInvalidDigestError`. Verify the SHA-256 of the file
+   at the launch path against the signed copy before each launch.
+3. Use a fresh WebView2 profile, the separate rehearsal app-data identity
+   and two disposable repositories without remotes. Launch the first by
+   path. Open the second through recents, reorder with Alt+Left, and mark
+   its unstaged patch reviewed. Close via the window control and require exit
+   code 0. Wait for that profile's WebView2 processes to exit before swapping
+   the executable; a fixed delay proved unreliable.
+4. Launch 0.1.1 then 0.1.0 at the same path without arguments. On each launch
+   verify the reported version and app ID, saved tab IDs/order, active tab,
+   End/Home selection and focus, and the mark. After each exit compare all
+   refs including HEAD, index and config bytes, tracked and untracked content.
+   All passed. Launch to visible commit row was 4,018 / 4,601 / 4,004 ms
+   respectively (one run, CDP over loopback, not a performance comparison).
+
+Signed executable SHA-256 from the successful run:
+
+- 0.1.0: `5222c445df5f5b4d0a60b9b2830b20b4ee99f1c0706ced8f335d5919fab64adb`
+- 0.1.1: `ad1b599f66f17b5b43ef54e9a3e6e2bec58d14b5fda8c732be4c75c9b77e02e4`
+
+This tests portable replacement and application state. For release acceptance,
+repeat on disposable target systems using authenticated production packages,
+publisher identity, timestamps and platform trust checks. Record supported
+downgrade or uninstall/reinstall behavior, shortcuts, resources, state and
+cleanup. The draft workflow does not provide signed installers. Windows
+publisher trust and revocation, macOS notarization and Linux package signing
+remain untested.
+
 - Windows x86_64: `@tauri-apps/api` and `@tauri-apps/cli` 2.12.4 with Rust
   `tauri` 2.12.5; `npm run tauri -- info` reported these versions without a
   mismatch, and `npm run build`, `npm run check:rust`,

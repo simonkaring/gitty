@@ -18,7 +18,8 @@ sources:
 
 # Engineering programme
 
-Phases 1–4 complete on Windows. G5-01 is ready.
+Phases 1–4 complete on Windows. G5-01 has local evidence; live service and
+production installer acceptance remain open.
 Read [maintenance](maintenance.md) and inspect the checkout before starting.
 Priority P0 precedes P1. Proposed needs evidence;
 Ready has a bounded check; In progress has an owner; Implemented awaits review;
@@ -389,8 +390,52 @@ assertion with optional Git locks disabled in the test observer. The original
 failure showed index lock contention; the lock holder was not confirmed.
 
 ## Phase 5
-- G5-01 P1 Ready after Phase 4: verify provider parity (Azure DevOps first), keyboard
+- G5-01 P1 Blocked on live test projects and production packages after Phase 4:
+  verify provider parity (Azure DevOps first), keyboard
   and workspace restoration, signed upgrade and rollback on each desktop OS.
+
+- G5-01a P1 Implemented: exercise [provider contracts](repository-cloning-and-accounts.md)
+  offline first, then verify real accounts in disposable provider projects.
+  Start with Azure DevOps OAuth and PAT discovery, clone, list and explicit PR
+  creation; record provider-specific limits and preserve unrelated Git state.
+- G5-01b P1 Verified on Windows: restore [tab order and selection](repository-tab-ordering.md)
+  across a restart, switch and reorder with the keyboard, check focus, lazy
+  open, storage failure, unavailable repositories and fixture/demo isolation.
+- G5-01c P1 Blocked on production package pairs and disposable target systems:
+  exercise a signed N → N+1 → N desktop transition, verify trust,
+  launch, retained workspace and unchanged Git bytes. Record package and
+  platform limitations separately from [runtime checks](../agent-native-platform-verification.md).
+
+Azure verification compared the Microsoft REST 7.1 profile, accounts and
+repository list examples with the parsing code. The reduced three-repository
+fixture in [repository discovery](../../crates/gitty-core/src/provider_repositories.rs)
+includes the default repository shorthand that discovery accepted but PRs
+previously rejected. Offline PR checks cover list/create construction, fake
+auth headers and response limits across Azure DevOps, GitHub, GitLab and
+Bitbucket. Bitbucket remains token-only and outside account discovery.
+Live OAuth/PAT, keychain, permission and provider-side outcomes need
+authorized test accounts and disposable projects.
+
+The [Windows rehearsal](../agent-native-platform-verification.md#windows-test-signed-desktop-rehearsal-2026-12-17)
+passed with a private test CA. Both modified copies failed digest verification.
+Native WebView2 restored tab IDs, order, active selection and review state
+after portable upgrade and rollback. This does not satisfy package acceptance.
+
+Windows 2026-12-17: frontend build, 582 Vitest tests, workspace check,
+formatting, 27 focused Rust provider tests, release version agreement and
+knowledge validation passed. The Rust workspace passed 412 tests with 3
+ignored. The normal Windows release build passed (Gitty 0.1.0).
+Core Clippy completed with existing warnings.
+Review fixes covered pre-normalization control characters in provider URLs
+and transient tab-storage read failure. The external-commit browser check
+missed its 2 s deadline under concurrent builds and again on focused retry;
+three subsequent focused runs passed unchanged. Cause not isolated.
+The large working-set fixture also intermittently missed the last row.
+The scenarios now require active watch and committed fixture state
+respectively, retaining the deadline and adding Home/End focus checks.
+Both passed twice in focused runs and all 17 Chromium real-Git scenarios
+passed together. Independent whole-phase audits and targeted re-review
+found no remaining code blockers for the Windows changes.
 
 [^search]: `Service::mutate_inner` and `Repository::search_with`.
 [^blame]: `Repository::blame` and porcelain parser tests.

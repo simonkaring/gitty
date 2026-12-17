@@ -20,6 +20,14 @@ sources:
 
 # Repository tab ordering
 
+[Restoration tests](../../src/components/NativeWorkspace.restoration.test.tsx)
+remount the workspace, navigate the restored order, and retry a failed tab.
+The persistence guards cover access to `window.localStorage` itself. A denied
+store starts an empty workspace. The initial empty state cannot overwrite a
+saved session if access returns. Once a repository has been present, closing
+the last tab does persist an empty list. Neither demo nor the real-Git browser fixture
+replaces the saved native tabs.[^workspace][^model]
+
 Dragging a tab label past another tab's midpoint reorders the strip in place.
 A five-pixel threshold separates a drag from an ordinary click. Pointer capture
 starts on the label to preserve clicks, then transfers to the stable strip

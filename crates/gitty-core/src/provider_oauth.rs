@@ -146,17 +146,32 @@ fn tokens(value: &Value) -> Result<Tokens> {
     })
 }
 
-fn username(provider: Provider, token: &str) -> Result<String> {
-    let (user, field) = user(provider, token)?;
-    Ok(text(&user, field)?.into())
+fn username(provider: Provider, user: &Value) -> Result<&str> {
+    let field = match provider {
+        Provider::Github => "login",
+        Provider::Gitlab => "username",
+        Provider::AzureDevops => "emailAddress",
+        Provider::Bitbucket => unreachable!(),
+    };
+    let name = text(user, field)?;
+    if name.trim().is_empty() || user.get("error").is_some() || user.get("typeKey").is_some() {
+        return Err(Error::new(
+            "oauth",
+            "Could not verify the connected account",
+        ));
+    }
+    Ok(name)
 }
 
 /// The account's no-reply address and the name to commit with: its GitHub display
 /// name when Git accepts it as an identity, otherwise the login.
-pub(crate) fn github_commit_identity(token: &str, username: &str) -> Result<(String, String)> {
-    let (user, field) = user(Provider::Github, token)?;
-    let login = text(&user, field)?;
-    if !login.eq_ignore_ascii_case(username)
+pub(crate) fn github_commit_identity(
+    token: &str,
+    expected_username: &str,
+) -> Result<(String, String)> {
+    let user = user(Provider::Github, token)?;
+    let login = username(Provider::Github, &user)?;
+    if !login.eq_ignore_ascii_case(expected_username)
         || !login
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
@@ -187,14 +202,13 @@ fn commit_name(name: Option<&str>, login: &str) -> String {
         .into()
 }
 
-fn user(provider: Provider, token: &str) -> Result<(Value, &'static str)> {
-    let (url, field) = match provider {
-        Provider::Github => ("https://api.github.com/user", "login"),
-        Provider::Gitlab => ("https://gitlab.com/api/v4/user", "username"),
-        Provider::AzureDevops => (
-            "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1",
-            "emailAddress",
-        ),
+fn user(provider: Provider, token: &str) -> Result<Value> {
+    let url = match provider {
+        Provider::Github => "https://api.github.com/user",
+        Provider::Gitlab => "https://gitlab.com/api/v4/user",
+        Provider::AzureDevops => {
+            "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1"
+        }
         Provider::Bitbucket => unreachable!(),
     };
     let response = client()?
@@ -208,7 +222,7 @@ fn user(provider: Provider, token: &str) -> Result<(Value, &'static str)> {
             "Sign-in succeeded but account access was denied. Check provider permissions.",
         ));
     }
-    Ok((json(response)?, field))
+    json(response)
 }
 
 fn verification_uri(provider: Provider, uri: &str) -> Result<String> {
@@ -314,7 +328,8 @@ impl OAuth {
         )?;
         let verified = if value.get("error").is_none() {
             let secret = tokens(&value)?;
-            Some((username(provider, &secret.access_token)?, secret))
+            let profile = user(provider, &secret.access_token)?;
+            Some((username(provider, &profile)?.to_owned(), secret))
         } else {
             None
         };
@@ -397,6 +412,40 @@ pub fn access_token(provider: Provider, stored: &str) -> Result<(String, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn oauth_uses_the_provider_identity_without_display_name_fallback() {
+        let mut profile = json!({
+            "id":"profile-id","displayName":"Ada Lovelace","publicAlias":"alias",
+            "emailAddress":"Ada+work@example.org","login":"gh-ada","username":"gl-ada"
+        });
+        assert_eq!(username(Provider::Github, &profile).unwrap(), "gh-ada");
+        assert_eq!(username(Provider::Gitlab, &profile).unwrap(), "gl-ada");
+        assert_eq!(
+            username(Provider::AzureDevops, &profile).unwrap(),
+            "Ada+work@example.org"
+        );
+        for bad in [
+            Value::Null,
+            json!(42),
+            json!(" "),
+            json!("ada\n@example.org"),
+        ] {
+            profile["emailAddress"] = bad;
+            assert_eq!(
+                username(Provider::AzureDevops, &profile).unwrap_err().code,
+                "oauth"
+            );
+        }
+        assert!(username(Provider::AzureDevops, &json!({"displayName":"Ada"})).is_err());
+        assert!(username(
+            Provider::AzureDevops,
+            &json!({"emailAddress":"ada@example.org","error":"denied"})
+        )
+        .is_err());
+    }
+
     #[test]
     fn github_commit_names_fall_back_to_the_login() {
         assert_eq!(commit_name(Some(" Ada Lovelace "), "ada"), "Ada Lovelace");

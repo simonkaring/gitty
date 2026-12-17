@@ -30,6 +30,14 @@ sources:
 
 # Repository cloning and accounts
 
+Azure DevOps discovery uses the profile member ID for organization lookup;
+[OAuth](../../crates/gitty-core/src/provider_oauth.rs) uses `emailAddress`
+for the account name. An Azure list count, if supplied, must match the raw
+array before filtering disabled repositories. The default-project short URL
+`org/_git/repo` also works for [PR requests](../../crates/gitty-core/src/provider_pr.rs)
+and [browser links](../../src/model/pullRequest.ts). Offline contract tests
+do not establish live service permissions or registration.[^discovery][^contract]
+
 Integrations settings groups connected-account metadata separately from provider
 selection and setup. Changing providers clears unfinished token fields; provider
 selection is locked while connecting or disconnecting. Browser authorization shows

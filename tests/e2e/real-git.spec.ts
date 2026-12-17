@@ -358,9 +358,9 @@ test('external commits arrive through normal refresh and history search selects 
     if (new URL(response.url()).pathname === '/__gitty_test/events' && response.ok()) eventStreamReady = true;
   });
   page.on('request', request => { if (isWatch(request)) watchStartedAfterStream = eventStreamReady; });
-  const watched = page.waitForRequest(isWatch);
+  const watched = page.waitForResponse(response => isWatch(response.request()));
   const data = await fixture(page);
-  await watched;
+  expect((await (await watched).json()).result?.active).toBe(true);
   expect(watchStartedAfterStream, 'repository_watch must start only after the event stream handshake').toBe(true);
   await expect(page.getByRole('option', { name: /Working changes/ })).toBeVisible();
   await git(data.root, 'commit', '--allow-empty', '-m', 'external refresh marker');
@@ -612,13 +612,22 @@ test('large working sets stay virtualized, reveal the tail, and stage only the s
   for (let i = 0; i < count; i++) await writeFile(resolve(data.root, `bulk-${String(i).padStart(3, '0')}.txt`), `changed ${i}\n`);
   await writeFile(resolve(data.root, longPath), 'long path changed\n');
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  // The earlier untracked fixture also has 221 paths, but different row heights.
+  await expect(page.getByRole('option', { name: /large working-set base/ })).toBeVisible();
   await page.getByRole('option', { name: new RegExp(`Working changes · ${count + 1} paths`) }).click();
   const files = page.getByRole('region', { name: 'Unstaged files' });
   await expect(files.getByRole('button', { name: `Unstaged, ${count + 1} files` })).toBeVisible();
   const visibleRows = files.getByRole('button', { name: /Unstaged: bulk-/ });
+  await expect(visibleRows.first()).toBeVisible();
   await expect.poll(() => visibleRows.count()).toBeLessThan(count);
   await page.locator('.working-files-list').evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await expect(files.getByRole('button', { name: `Unstaged: ${longPath}` })).toBeVisible();
+  const tail = files.getByRole('button', { name: `Unstaged: ${longPath}`, exact: true });
+  await expect(tail).toBeVisible();
+  await tail.press('Home');
+  const first = files.getByRole('button', { name: 'Unstaged: bulk-000.txt', exact: true });
+  await expect(first).toBeFocused();
+  await first.press('End');
+  await expect(tail).toBeFocused();
   await files.getByRole('button', { name: `Stage ${longPath}` }).click();
   await expect.poll(() => git(data.root, 'diff', '--cached', '--name-only')).toBe(longPath);
   expect(await git(data.root, 'diff', '--name-only')).toContain('bulk-000.txt');

@@ -11,7 +11,7 @@ import { SettingsButton } from './SettingsButton';
 import { Toast, ToastProvider, ToastRegion } from './ui';
 import { RepositoryPane } from './RepositoryPane';
 import { RepositoryTabs, type RepositoryTabSummary } from './RepositoryTabs';
-import { loadPersistedTabs, locationLabel, savePersistedTabs, tabsReducer, type TabsState } from '../model/tabs';
+import { loadPersistedTabs, locationLabel, savePersistedTabs, tabsReducer, type TabsState, type TabStorage } from '../model/tabs';
 import { errorMessage, handleWindowDrag, hostLive, isDesktopHost, native, openCloneProgress, subscribeNative } from '../model/native';
 import { DEMO_REPOS, demoLocation } from '../model/demoBackend';
 import { cloneReducer, type CloneRequest } from '../model/clone';
@@ -31,10 +31,10 @@ function SettingsHost(props: ComponentProps<typeof SettingsDialog>) {
 /** A repository named on the command line opens once per app run, not again after leaving the demo. */
 let launchPathHandled = false;
 
-function initialTabsState(demo: boolean, initialLocation?: RepositoryLocation): TabsState {
+function initialTabsState(demo: boolean, initialLocation: RepositoryLocation | undefined, storage: TabStorage): TabsState {
   const persisted = initialLocation
     ? { tabs: [{ id: 'fixture', location: initialLocation }], activeId: 'fixture' }
-    : demo ? { tabs: [{ id: 'demo', location: demoLocation(DEMO_REPOS[0].name) }], activeId: 'demo' } : loadPersistedTabs(window.localStorage);
+    : demo ? { tabs: [{ id: 'demo', location: demoLocation(DEMO_REPOS[0].name) }], activeId: 'demo' } : loadPersistedTabs(storage);
   return {
     tabs: persisted.tabs.map(tab => ({ id: tab.id, location: tab.location, title: locationLabel(tab.location), key: null, busy: false, branch: null, dirty: false })),
     activeId: persisted.activeId,
@@ -43,6 +43,10 @@ function initialTabsState(demo: boolean, initialLocation?: RepositoryLocation): 
 }
 
 export function NativeWorkspace({ demo, onToggleDemo, initialLocation, cloneParent }: { demo: boolean; onToggleDemo?: () => void; initialLocation?: RepositoryLocation; cloneParent?: string }) {
+  const storage: TabStorage = {
+    getItem: key => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+  };
   // `tabsReducer` is a pure function: opening, deduping, closing, and
   // meta/busy updates never call `notify`/`setActiveId` as a side effect of
   // computing the next state. Under React StrictMode a `setTabs(current =>
@@ -54,7 +58,7 @@ export function NativeWorkspace({ demo, onToggleDemo, initialLocation, clonePare
   const [{ tabs, activeId, notice: pendingNotice }, dispatch] = useReducer(
     tabsReducer,
     { demo, initialLocation },
-    initial => initialTabsState(initial.demo, initial.initialLocation),
+    initial => initialTabsState(initial.demo, initial.initialLocation, storage),
   );
   // A restored tab only mounts its RepositoryPane (native session, snapshot,
   // history stream, polling) once it has been active in this app run; after
@@ -113,6 +117,7 @@ export function NativeWorkspace({ demo, onToggleDemo, initialLocation, clonePare
   }, []);
   const isLinux = document.documentElement.dataset.platform === 'linux' && isDesktopHost();
   const [buttonLayout, setButtonLayout] = useState(DEFAULT_BUTTON_LAYOUT);
+  const hasHadRepository = useRef(false);
   useEffect(() => {
     if (!isLinux) return;
     let disposed = false;
@@ -122,7 +127,15 @@ export function NativeWorkspace({ demo, onToggleDemo, initialLocation, clonePare
     return () => { disposed = true; void unlisten.then(stop => stop()).catch(() => {}); };
   }, [isLinux, notify]);
   useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
-  useEffect(() => { if (!demo) savePersistedTabs(window.localStorage, { tabs: tabs.flatMap(tab => tab.location ? [{ id: tab.id, location: tab.location }] : []), activeId: tabs.find(tab => tab.id === activeId)?.location ? activeId : null }); }, [tabs, activeId, demo]);
+  useEffect(() => {
+    if (demo || initialLocation) return;
+    if (tabs.some(tab => tab.location)) hasHadRepository.current = true;
+    else if (!hasHadRepository.current) return;
+    savePersistedTabs(storage, {
+      tabs: tabs.flatMap(tab => tab.location ? [{ id: tab.id, location: tab.location }] : []),
+      activeId: tabs.find(tab => tab.id === activeId)?.location ? activeId : null,
+    });
+  }, [tabs, activeId, demo, initialLocation]);
   // The only place a tab-strip notice is ever shown: the reducer just records
   // the message in state, and this effect (not the reducer, not an updater
   // callback) is what actually calls `notify`.

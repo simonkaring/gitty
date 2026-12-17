@@ -123,6 +123,32 @@ fn percent_decoded(part: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
+fn validate_raw_azure_path(remote: &str) -> Result<()> {
+    let path = remote
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/').map(|(_, path)| path))
+        .unwrap_or_default();
+    if remote.contains('\\')
+        || remote.chars().any(char::is_control)
+        || path
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .any(|part| {
+                percent_decoded(part).is_none_or(|decoded| {
+                    decoded == "."
+                        || decoded == ".."
+                        || decoded.contains(['/', '\\'])
+                        || decoded.chars().any(char::is_control)
+                })
+            })
+    {
+        return Err(Error::new("invalidRemote", "Unsupported repository path"));
+    }
+    Ok(())
+}
+
 fn repository_url(remote: &str, provider: Provider) -> Result<ProviderRepository> {
     // `path` is the canonical repository path; `web_path` the browser path of the
     // remote exactly as the HTTPS form has always derived it.
@@ -130,6 +156,9 @@ fn repository_url(remote: &str, provider: Provider) -> Result<ProviderRepository
         let url = url::Url::parse(remote).map_err(|_| unsupported_remote(provider))?;
         match url.scheme() {
             "https" => {
+                if provider == Provider::AzureDevops {
+                    validate_raw_azure_path(remote)?;
+                }
                 // Azure's Clone button hands out `https://{org}@dev.azure.com/{org}/…`;
                 // that user name is the organization, not a credential.
                 let azure_org_user = provider == Provider::AzureDevops
@@ -229,6 +258,10 @@ fn repository_url(remote: &str, provider: Provider) -> Result<ProviderRepository
             "https://dev.azure.com/{}/{}/_apis/git/repositories/{}/pullrequests?api-version=7.1",
             parts[0], parts[1], parts[3]
         ),
+        Provider::AzureDevops if parts.len() == 3 && parts[1] == "_git" => format!(
+            "https://dev.azure.com/{}/{}/_apis/git/repositories/{}/pullrequests?api-version=7.1",
+            parts[0], parts[2], parts[2]
+        ),
         Provider::Bitbucket if parts.len() == 2 => format!(
             "https://api.bitbucket.org/2.0/repositories/{}/{}/pullrequests",
             parts[0], parts[1]
@@ -301,8 +334,15 @@ pub(crate) fn response_json(response: reqwest::blocking::Response) -> Result<Val
     if !status.is_success() {
         return Err(Error::new("providerApi", format!("Provider returned HTTP {status}. Check your account permissions and reconnect if its token expired.")));
     }
+    read_json(response)
+}
+
+fn read_json(mut reader: impl Read) -> Result<Value> {
     let mut data = Vec::new();
-    response.take(2 * 1024 * 1024 + 1).read_to_end(&mut data)?;
+    reader
+        .by_ref()
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut data)?;
     if data.len() > 2 * 1024 * 1024 {
         return Err(Error::new("providerApi", "Provider response is too large"));
     }
@@ -379,6 +419,35 @@ pub(crate) fn authorized(
         Provider::AzureDevops => request.basic_auth("", Some(token)),
         Provider::Bitbucket => request.basic_auth(&account.username, Some(token)),
         Provider::Github | Provider::Gitlab => request.bearer_auth(token),
+    }
+}
+
+fn list_url(repository: &ProviderRepository) -> String {
+    match repository.provider {
+        Provider::Github => format!("{}?state=open&per_page={LIST_PAGE_SIZE}", repository.api),
+        Provider::Gitlab => format!("{}?state=opened&per_page={LIST_PAGE_SIZE}", repository.api),
+        Provider::AzureDevops => format!(
+            "{}&searchCriteria.status=active&$top={LIST_PAGE_SIZE}",
+            repository.api
+        ),
+        Provider::Bitbucket => format!("{}?state=OPEN&pagelen={LIST_PAGE_SIZE}", repository.api),
+    }
+}
+
+fn create_body(provider: Provider, request: &CreatePullRequest) -> Value {
+    match provider {
+        Provider::Github => {
+            json!({"head": request.source, "base": request.target, "title": request.title, "body": request.description})
+        }
+        Provider::Gitlab => {
+            json!({"source_branch": request.source, "target_branch": request.target, "title": request.title, "description": request.description})
+        }
+        Provider::AzureDevops => {
+            json!({"sourceRefName": format!("refs/heads/{}", request.source), "targetRefName": format!("refs/heads/{}", request.target), "title": request.title, "description": request.description})
+        }
+        Provider::Bitbucket => {
+            json!({"source": {"branch": {"name": request.source}}, "destination": {"branch": {"name": request.target}}, "title": request.title, "description": request.description})
+        }
     }
 }
 
@@ -484,21 +553,7 @@ impl Service {
     ) -> Result<ProviderPullRequests> {
         let (account, token) = accounts.credential(account_id)?;
         let repository = self.provider_remote(handle, remote, &account)?;
-        let api = match repository.provider {
-            Provider::Github => format!("{}?state=open&per_page={LIST_PAGE_SIZE}", repository.api),
-            Provider::Gitlab => {
-                format!("{}?state=opened&per_page={LIST_PAGE_SIZE}", repository.api)
-            }
-            Provider::AzureDevops => {
-                format!(
-                    "{}&searchCriteria.status=active&$top={LIST_PAGE_SIZE}",
-                    repository.api
-                )
-            }
-            Provider::Bitbucket => {
-                format!("{}?state=OPEN&pagelen={LIST_PAGE_SIZE}", repository.api)
-            }
-        };
+        let api = list_url(&repository);
         let client = client()?;
         let response = authorized(&client, reqwest::Method::GET, &api, &account, &token)
             .send()
@@ -529,20 +584,7 @@ impl Service {
         }
         let (account, token) = accounts.credential(account_id)?;
         let repository = self.provider_remote(handle, remote, &account)?;
-        let body = match repository.provider {
-            Provider::Github => {
-                json!({"head": request.source, "base": request.target, "title": request.title, "body": request.description})
-            }
-            Provider::Gitlab => {
-                json!({"source_branch": request.source, "target_branch": request.target, "title": request.title, "description": request.description})
-            }
-            Provider::AzureDevops => {
-                json!({"sourceRefName": format!("refs/heads/{}", request.source), "targetRefName": format!("refs/heads/{}", request.target), "title": request.title, "description": request.description})
-            }
-            Provider::Bitbucket => {
-                json!({"source": {"branch": {"name": request.source}}, "destination": {"branch": {"name": request.target}}, "title": request.title, "description": request.description})
-            }
-        };
+        let body = create_body(repository.provider, &request);
         let client = client()?;
         let result = response_json(
             authorized(
@@ -563,6 +605,111 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_pr_request_assembly_uses_each_api_contract() {
+        let request = CreatePullRequest {
+            source: "feature/topic".into(),
+            target: "main".into(),
+            title: "Title".into(),
+            description: "Details".into(),
+        };
+        let cases = [
+            (
+                Provider::AzureDevops,
+                "https://dev.azure.com/org/My%20Project/_apis/git/repositories/my%20repo/pullrequests?api-version=7.1",
+                "https://dev.azure.com/org/My%20Project/_apis/git/repositories/my%20repo/pullrequests?api-version=7.1&searchCriteria.status=active&$top=50",
+                json!({"sourceRefName":"refs/heads/feature/topic","targetRefName":"refs/heads/main","title":"Title","description":"Details"}),
+            ),
+            (
+                Provider::Github,
+                "https://api.github.com/repos/org/repo/pulls",
+                "https://api.github.com/repos/org/repo/pulls?state=open&per_page=50",
+                json!({"head":"feature/topic","base":"main","title":"Title","body":"Details"}),
+            ),
+            (
+                Provider::Gitlab,
+                "https://gitlab.com/api/v4/projects/group%2Frepo/merge_requests",
+                "https://gitlab.com/api/v4/projects/group%2Frepo/merge_requests?state=opened&per_page=50",
+                json!({"source_branch":"feature/topic","target_branch":"main","title":"Title","description":"Details"}),
+            ),
+            (
+                Provider::Bitbucket,
+                "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests",
+                "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests?state=OPEN&pagelen=50",
+                json!({"source":{"branch":{"name":"feature/topic"}},"destination":{"branch":{"name":"main"}},"title":"Title","description":"Details"}),
+            ),
+        ];
+        for (provider, api, expected_list, expected_body) in cases {
+            let repository = ProviderRepository {
+                provider,
+                api: api.into(),
+                web: String::new(),
+            };
+            assert_eq!(list_url(&repository), expected_list);
+            assert_eq!(create_body(provider, &request), expected_body);
+        }
+    }
+
+    #[test]
+    fn provider_pr_authorization_assembles_expected_headers() {
+        for (provider, oauth, username, expected) in [
+            (Provider::AzureDevops, true, "alice", "Bearer fake-token"),
+            (
+                Provider::AzureDevops,
+                false,
+                "alice",
+                "Basic OmZha2UtdG9rZW4=",
+            ),
+            (Provider::Github, true, "alice", "Bearer fake-token"),
+            (Provider::Gitlab, true, "alice", "Bearer fake-token"),
+            (
+                Provider::Bitbucket,
+                false,
+                "alice",
+                "Basic YWxpY2U6ZmFrZS10b2tlbg==",
+            ),
+        ] {
+            let account = ProviderAccount {
+                id: "fake".into(),
+                provider,
+                username: username.into(),
+                oauth,
+                github_commit_email: None,
+                github_commit_name: None,
+            };
+            let request = authorized(
+                &client().unwrap(),
+                reqwest::Method::GET,
+                "https://example.test/",
+                &account,
+                "fake-token",
+            )
+            .build()
+            .unwrap();
+            assert_eq!(
+                request
+                    .headers()
+                    .get(reqwest::header::AUTHORIZATION)
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn provider_response_body_is_bounded_before_json_parsing() {
+        assert_eq!(
+            read_json(&b"{\"ok\":true}"[..]).unwrap(),
+            json!({"ok":true})
+        );
+        assert_eq!(
+            read_json(std::io::Cursor::new(vec![b' '; 2 * 1024 * 1024 + 1]))
+                .unwrap_err()
+                .message,
+            "Provider response is too large"
+        );
+    }
 
     #[test]
     fn provider_repository_urls_are_exact_and_credentials_are_rejected() {
@@ -593,6 +740,15 @@ mod tests {
     #[test]
     fn azure_remotes_as_azure_hands_them_out_are_accepted_and_stay_strict() {
         let azure = Provider::AzureDevops;
+        let shorthand =
+            repository_url("https://org@dev.azure.com/org/_git/TestGit", azure).unwrap();
+        assert_eq!(
+            shorthand.api,
+            "https://dev.azure.com/org/TestGit/_apis/git/repositories/TestGit/pullrequests?api-version=7.1"
+        );
+        assert_eq!(shorthand.web, "https://dev.azure.com/org/_git/TestGit/");
+        assert!(!shorthand.web.contains('@'));
+
         let plain =
             repository_url("https://org@dev.azure.com/org/project/_git/repo", azure).unwrap();
         assert_eq!(
@@ -628,6 +784,17 @@ mod tests {
             "https://org@dev.azure.com/org/a%25b/_git/repo",
             "https://org@dev.azure.com/org/a%00b/_git/repo",
             "https://org@dev.azure.com/org/a%/_git/repo",
+            // Validate the source spelling before URL parsing can normalize traversal segments.
+            "https://org@dev.azure.com/org/../_git/repo",
+            "https://org@dev.azure.com/org/%2e%2e/_git/repo",
+            "https://org@dev.azure.com/org/%2E./_git/repo",
+            "https://org@dev.azure.com/org/%2f_git/repo",
+            "https://org@dev.azure.com/org/%5c_git/repo",
+            "https://org@dev.azure.com/org\\_git\\repo",
+            "https://dev.azure.com\\org/_git/repo",
+            // Userinfo is accepted only when it is exactly the organization.
+            "https://other@dev.azure.com/org/_git/repo",
+            "https://org:secret@dev.azure.com/org/_git/repo",
         ] {
             assert!(
                 repository_url(remote, azure).is_err(),

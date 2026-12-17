@@ -978,7 +978,11 @@ Repository discovery uses these handle-less commands:
   entries per page and expose numeric cursors derived from provider next-page
   headers; returned pagination URLs are never followed. Azure requires an
   organization name and uses the unpaged organization repository endpoint, with
-  projects derived from returned repository metadata. Disabled repositories are omitted.
+  projects derived from returned repository metadata. Azure organization lookup
+  requires a non-nil profile UUID. The [Microsoft list example](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/repositories/list?view=azure-devops-rest-7.1)
+  supplies both full and short clone URLs. Both Azure lists reject error envelopes
+  and mismatched supplied counts before filtering. Disabled repositories are
+  omitted; a supplied `isDisabled` must be boolean.
   GitHub, GitLab.com, and Azure DevOps Services are supported; Bitbucket/self-hosted
   discovery is refused. Requests reuse the bounded, timeout-limited, no-redirect
   provider HTTP client and OS credential store/refresh handling.
@@ -999,7 +1003,9 @@ The repository is derived from the remote's push URL, which may be
 `{org}/{project}/_git/{repo}`). Azure HTTPS remotes may carry the organization
 as the user name, as Azure's Clone button hands them out
 (`https://{org}@dev.azure.com/{org}/…`); any other user name, or a password, is
-rejected. Azure project and repository names with spaces arrive as `%20` and stay
+rejected. For Azure's HTTPS `org/_git/repo` shorthand, the project name
+is the repository name. The API URL includes both, while browser links keep
+the short form. Azure project and repository names with spaces arrive as `%20` and stay
 encoded in the API address; encoded separators, dots, controls and malformed
 escapes are rejected. A `.git` suffix is stripped and the result is the same
 repository the HTTPS form yields. Other SSH ports, host aliases from SSH
