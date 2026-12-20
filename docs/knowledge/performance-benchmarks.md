@@ -1,7 +1,7 @@
 ---
 type: Verification Guide
 title: Performance benchmarks
-description: Backend timing and macOS/Windows app comparisons, with the limits of each measurement.
+description: Backend timing and macOS/Windows UI-client comparisons, with the limits of each measurement.
 status: draft
 sources:
   - id: fixtures
@@ -217,20 +217,34 @@ deltas are noise, including the 31.8% line on `buildEdgeIndex braided-50k-w64`
 below: both used this machine's class of hardware, but the binary and Git setup
 differ. The summary table lives in [the README](../../README.md#benchmarks).[^backend][^fixtures][^development]
 
-On the same machine and date, `npm run bench:apps --runs 3` compared Gitty 0.1.0
-(isolated copy, empty WebKit storage) with GitKraken 12.7.1 (user profile) on
-`small`, `large-history` and `wide-status`, one warm-up each. Gitty / GitKraken
-medians: first window 350 / 4.17 s, 350 / 4.76 s, 348 / 4.31 s; window stops
-changing (pixel-based) 787 / 4.62 s, 1.48 / 5.04 s, 1.21 / 4.57 s; CPU time to
-settle 1.80 / 11.40 s, 4.40 / 13.64 s, 4.89 / 14.50 s; loaded memory 155 / 1,017,
-222 / 1,277, 157 / 1,087 MB; memory after 30 s idle 152 / 792, 219 / 810,
-154 / 739 MB; idle CPU 1.6 / 5.5%, 1.8 / 9.6%, 1.6 / 7.4%; processes 7 / 12,
-7 / 11, 6 / 11. No run timed out or failed capture. Two GitKraken runs reported
-no visible change after the window appeared, so their settling time equals the
-window time; visual completion cannot separate a finished graph from a loading
-state. Memory is the sampled process-family sum, which can double-count shared
-pages. This is macOS only, and Gitty's launch path here is the /Applications
-bundle, not a desktop build from this checkout.[^apps][^probe]
+On the same machine, 2026-12-14, `npm run bench:apps -- --apps
+gitty,gitkraken,github-desktop,gitcraft --runs 3` compared Gitty 0.1.0
+(isolated copy, empty WebKit storage), GitKraken 12.7.1 and GitHub Desktop
+4.0.0 (user profiles) and GitCraft 0.4.2 (app bundle; `app.ron` set to the
+repository under test and restored afterwards) on `small`, `large-history` and
+`wide-status`, one warm-up each. First window / window stops changing / CPU
+time to settle, medians: `small` 348 / 902 ms / 1.94 s (Gitty), 4.45 / 4.73 s /
+11.50 s (GitKraken), 1.19 / 1.19 s / 3.16 s (GitHub Desktop), 510 / 861 ms /
+0.97 s (GitCraft); `large-history` 358 / 995 ms / 2.36 s, 4.49 / 4.79 s /
+13.43 s, 1.18 / 1.18 s / 3.13 s, 499 / 955 ms / 1.16 s; `wide-status` 366 /
+1.93 s / 5.65 s, 4.56 / 4.87 s / 14.79 s, 1.19 / 1.19 s / 2.85 s, 452 / 452 ms
+/ 1.12 s. Loaded and after-30-s-idle memory: 184/178, 991/746, 217/171, 149/149
+MB (`small`); 215/211, 1,244/828, 229/173, 157/157 MB (`large-history`);
+159/155, 1,085/743, 239/174, 122/122 MB (`wide-status`). Idle CPU 1.3 / 4.1 /
+0.5 / 0.0%, 1.0 / 8.2 / 0.5 / 0.0%, 1.1 / 6.3 / 0.5 / 0.3%. Process counts
+7/11/5/3, 7/11/5/3 and 6/11/5/2. Bundle sizes 129, 638, 1,155 and 46 MB.
+Limits: GitHub Desktop recorded one window change (the window itself) in all
+nine runs, so its completion time equals its first-window time and is not a
+separate measurement; GitCraft lost the capture in one `wide-status` run
+(SCStream error -3811), so that median uses two runs; one GitKraken `small`
+sample read 13.2% idle CPU against a 4.1% median; pixel completion cannot
+separate a finished graph from a loading state, and memory sums can
+double-count shared pages. These numbers replace the 2026-12-13 Gitty/GitKraken
+pair (first window 350 / 4.17 s, 350 / 4.76 s, 348 / 4.31 s), which used the
+same method on a different day. ArezGit was not measured: its download page
+offers Windows and Linux packages and macOS only as a waitlist. Not verified:
+whether GitHub Desktop displayed the repository under test during those runs;
+its window was checked by hand only before the run started.[^apps][^probe]
 
 On 2026-12-14 the same machine ran `bench:fixtures --linux` (a `torvalds/linux`
 clone, 1,510,575 commits, 962 refs, 6 GB), then `git commit-graph write
@@ -265,12 +279,30 @@ GitButler and GitCraft have no published Linux kernel timings and appear as
 `crates/but/tests/performance` harness times `but status`, `but worktree new`
 and TUI startup on synthetic changes (one 400 MiB binary, 240 edited files, a
 fragmented object database), not a 1.5-million-commit repository. GitCraft has
-only the Windows figures measured here. gitoxide is plumbing, and its Linux
+now been measured on macOS as well; see the four-client run above. gitoxide is plumbing, and its Linux
 kernel numbers cover clone, walk and checkout, not a client window: 43 s full
 clone on an M1 Pro against 115 s for `git` (discussion #579, 2022-11), a
 1,002,691-commit walk in 5.69 s uncached against 8.87 s for libgit2 (discussion
 #74, 2021-04), and a v5.16 checkout in 874 ms on tmpfs with 10 cores
 (discussion #349, 2022-03).
+
+On 2026-12-14 `scripts/bench/tui.mjs` ran the same scenarios for terminal
+clients on the same Apple M1 Pro (macOS 27.2.1, Git 2.54): Gitty TUI,
+gitui 0.28, lazygit 0.68 and tig 2.6, each in a 160×48 pseudo terminal through
+`scripts/bench/pty-bridge.py`, read with `scripts/bench/screen.mjs`. `script`
+cannot be used: it needs a terminal on its own standard input. Medians of three
+runs after a warm-up. History on screen on `large-history` (100k commits): 367 ms
+Gitty TUI, 307 ms gitui, 1.20 s lazygit, 132 ms tig; on linux (1,510,572
+commits): 2.36 s, 306 ms, 1.42 s and 453 ms. Refresh: lazygit 1.02 s by itself;
+Gitty TUI 3.06 s and tig 1.02 s after their refresh key. Search 500 back on
+`large-history`: Gitty TUI 3.44 s, gitui 3.27 s; on linux Gitty refuses with
+the non-UTF-8 contract error and gitui shows nothing within 30 s. Resident
+memory and idle CPU two minutes after launch on linux: Gitty TUI 271 MB / 0.1%,
+gitui 88 MB / 0.9%, lazygit 674 MB / 0.4%, tig 1,790 MB / 105% — tig is still
+reading the whole log there, which matches its published minutes-long number.
+These numbers time the first screen, so they do not reproduce the published
+whole-history reads of gitui, lazygit and tig; the README table says so per row.
+RSS sums shared pages twice and the soak is two minutes, not thirty.
 
 Related: [working changes at scale](working-changes-at-scale.md) and
 [verification scope](demo-and-native-verification.md).

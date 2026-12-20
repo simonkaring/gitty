@@ -28,6 +28,7 @@
     "bench:backend": "node scripts/bench/backend.mjs",
     "bench:compare": "node scripts/bench/compare.mjs",
     "bench:apps": "node scripts/bench/apps.mjs",
+    "bench:tui": "node scripts/bench/tui.mjs",
     "bench:apps:windows": "node scripts/bench/apps-windows.mjs",
     "bench:history:windows": "node scripts/bench/history-windows.mjs",
     "bench:clients:windows": "node scripts/bench/clients-windows.mjs"

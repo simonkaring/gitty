@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Screen } from './clients-windows.mjs';
+import { Screen } from './screen.mjs';
 
 test('Screen keeps the text a terminal shows across cursor moves, erases, colors and split chunks', () => {
   const screen = new Screen(20, 4);
