@@ -18,8 +18,10 @@ sources:
 
 # Engineering programme
 
-Phases 1–4 complete on Windows. G5-01 has local evidence; live service and
-production installer acceptance remain open.
+Phases 1–4 complete on Windows. macOS host checks passed on 2026-12-23; see
+[platform verification](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
+G5-01 has local evidence; live service and production installer acceptance
+remain open.
 Read [maintenance](maintenance.md) and inspect the checkout before starting.
 Priority P0 precedes P1. Proposed needs evidence;
 Ready has a bounded check; In progress has an owner; Implemented awaits review;
@@ -328,6 +330,13 @@ unconfirmed. The independent whole-phase audit found no remaining blockers.
 Platform schedule: finish the phase sequence on Windows, then run native
 Linux and macOS verification across all phases. Prior cross-platform results
 remain historical evidence only.
+
+On 2026-12-23, macOS arm64 host suites passed (frontend, Rust workspace,
+real-Git Chromium E2E, TUI PTY smoke, TUI paging and backend benchmarks).
+That run fixed the sidebar action menu on Shift+F10/ContextMenu, the E2E
+temp-path realpath comparison, Playwright Unix teardown and a TUI PTY resize
+race. Packaged desktop, signing/notarization, live SSH/provider accounts and
+Linux/WSL remain open; see [host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
 
 ## Phase 3
 

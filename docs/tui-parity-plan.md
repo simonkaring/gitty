@@ -43,6 +43,13 @@ Nothing else matters to most users until this is done.
    Manager and SSH passphrase prompts (the [first-release
    status](tui-plan.md#status) lists these as untested).
 
+macOS PTY smoke: `scripts/test-tui.py` passed 5 consecutive runs on 2026-12-23
+(Apple M1 Pro, macOS 27.2.1, Git 2.54.0, Rust 1.98.1) after `resize()` began to
+clear the captured screen so keys wait for the resized redraw. The smoke uses
+a local HTTP basic-auth fixture, not a real credential helper or SSH agent.
+Windows writes remain gated, Linux CI PTY is not set up, and real pinentry/GCM/
+SSH prompts are untested.
+
 Done when the smoke test passes in CI on Linux and has been run by hand on
 Windows, and the README no longer says writes are macOS-only.
 
@@ -56,7 +63,8 @@ All writes reconcile repository state afterwards; stale reviews require a
 fresh selection. Hunk discard uses a shared core fingerprint-checked reverse
 patch; list writes validate every selection before changing the index.
 Verified with real-Git unit tests, 80/120-column render checks, and repeated
-Linux PTY smoke runs. macOS execution remains to be checked on a macOS host.
+Linux PTY smoke runs. macOS PTY smoke now covers this phase (2026-12-23);
+Windows remains untested.
 
 1. **Hunk and line staging in the diff view.** Move between hunks with
    free keys (`[` is already taken), `s` stages or unstages
@@ -84,7 +92,8 @@ across history pages, and `Esc` cancels the Git walk and rejects late replies.
 All new writes are reviewed, guarded by `Service`, and followed by a refresh.
 Verified with full CLI/core tests, 80/120-column render checks, TypeScript and
 format checks, and three successful Linux PTY runs. Clippy retains its existing
-baseline warnings. macOS/Windows execution remains untested for this phase.
+baseline warnings. macOS PTY smoke covers this phase (2026-12-23); Windows
+remains untested.
 
 1. **Branch list view** (`B`): local and remote branches with ahead/behind.
    Checkout with `SwitchBranch` (respect `switch_overlaps_changes`), create
@@ -108,7 +117,8 @@ write retains its review step.
 Verified: full CLI/core suites, key lookup/conflict/preset/settings round-trip
 tests, remapped-write review and 80/120-column help checks, and three consecutive
 Linux PTY runs covering help and remapped staging. Formatting passes; Clippy
-has only the existing baseline warnings. Other platforms remain untested here.
+has only the existing baseline warnings. macOS PTY smoke covers this phase
+(2026-12-23); Windows remains untested.
 
 ### Benchmark — synthetic 200k commits
 
@@ -127,6 +137,13 @@ graph code, rendering a 120×40 test terminal after each page.
 
 No graph-layout explosion appeared in this fixture. Paging did slow down:
 successive 50k blocks took 3.58, 4.65, 5.67 and 6.75 seconds.
+
+macOS repeat on 2026-12-23 (Apple M1 Pro, macOS 27.2.1, Git 2.54.0, Rust
+1.98.1) on a newly generated 200,000-commit fixture: open 1,030 ms, 2,000 pages
+in 20,310 ms, layout/render 877 ms, and 50k/100k/150k/200k checkpoints at
+4.75/9.72/14.87/20.31 s (successive blocks 4.75, 4.97, 5.15, 5.44 s). Peak RSS
+is Linux-only (`VmHWM`) and reported `null`. The cause above was not isolated
+on macOS.
 
 Cause (measured, not yet fixed): the per-page `git cat-file --batch` spawn.
 Git's own time is flat (4 ms for the newest or oldest 100 commits). TUI-launched
@@ -185,8 +202,8 @@ of scope.
 Release checks: CLI/core suites and formatting pass; Clippy retains only its
 baseline warnings. The extended Linux PTY smoke passes repeatedly, including
 conflict resolution and continuation, cherry-pick, interactive drop/reword,
-and blame navigation. No desktop types or IPC surface changed. macOS/Windows
-execution remains untested for this phase.
+and blame navigation. No desktop types or IPC surface changed. macOS PTY smoke
+covers this phase (2026-12-23); Windows remains untested.
 
 gitui doesn't have these yet; the engine already has most of them.
 

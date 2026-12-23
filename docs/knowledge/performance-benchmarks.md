@@ -34,6 +34,8 @@ sources:
     resource: ../../scripts/bench/clients-windows.mjs
   - id: experiments
     resource: ../performance-experiments.md
+  - id: tui-bench
+    resource: ../../scripts/bench-tui.py
 ---
 
 # Performance benchmarks
@@ -273,6 +275,25 @@ rows answer the macOS column of the README's OS table; they are not a port of
 the Windows VM method, which used a different clone, app version and window
 readiness check.[^backend][^apps][^fixtures]
 
+On 2026-12-23, an Apple M1 Pro (macOS 27.2.1, 16 GiB, arm64, Git 2.54.0, Rust
+1.98.1, Node 26.15.0, checkout `9aa2769` plus local fixes) rebuilt the four
+synthetic fixtures and repeated `bench:backend` (5 iterations, 3 for 5,000 rows
+and search) without a commit-graph. Warm medians on `small` / `large-history` /
+`wide-status` / `large-diff`: `open` 28 / 44 / 29 / 27 ms, `tabOpenTotal` 130 /
+815 / 801 / 205 ms, `snapshotRefresh` 82 / 300 / 757 / 169 ms, `status` 49 / 200
+/ 795 / 140 ms, `historyFirstPage` 40 / 553 / 34 / 28 ms, `history5000` 128 /
+783 / 72 / 28 ms, `commitDetail` 11 / 12 / 13 / 12 ms, `search` 38 / 605 / 22 /
+14 ms, `rawGitFirst200` 15 / 509 / 11 / 6 ms. These are local observations on a
+fresh no-graph fixture set, not a speedup comparison against earlier macOS rows.
+
+`scripts/bench-tui.py --generate` generated a 200,000-commit synthetic merge
+fixture and ran the release `terminal_benchmark` on the same macOS host: open
+1,030 ms, 2,000 pages in 20,310 ms, layout/render 877 ms, and checkpoints at
+50k/100k/150k/200k commits of 4.75/9.72/14.87/20.31 s. The fixture uses empty
+trees and 2,000 merges; peak RSS reads Linux `/proc/self/status` `VmHWM` and was
+`null` on macOS. The [TUI parity plan](../tui-parity-plan.md) records the Linux
+per-page spawn cost and this repeat; it does not isolate the cause on macOS.[^tui-bench]
+
 The README also lists third-party numbers for the Linux kernel, collected rather
 than measured here on 2026-12-14: GitKraken Desktop 11.5 opens the repo in 1.7 s
 (9.9 s in 11.4, GitKraken's own blog, 2025-10); Git Revenge reports 415 ms to
@@ -314,4 +335,5 @@ Related: [working changes at scale](working-changes-at-scale.md) and
 [^windows-history-build]: Release configuration with a distinct binary and app identifier.
 [^windows-history-test]: Pending history rows and the canvas layout row count.
 [^experiments]: Large-diff workloads, comparisons, checks and decisions.
+[^tui-bench]: TUI 200k-commit paging benchmark script and macOS repeat.
 [^clients]: Per-app UI checks, repository guard, focus fallback, soak sampling and installed size.

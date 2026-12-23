@@ -105,3 +105,43 @@ remain untested.
   warning. The no-bundle build produced `target/release/gitty.exe`; this verifies
   native compilation only, not launch/runtime, installation, signing, or
   notarization.
+
+### macOS host checks, 2026-12-23
+
+Apple M1 Pro, 16 GiB, macOS 27.2.1 (arm64), Git 2.54.0 (Apple Git-157), Rust
+1.98.1, Node 26.15.0, Python 3.9.6. Checkout `9aa2769` plus the local fixes
+below. These are host test suites and benchmarks, not a packaged desktop,
+signed artifact, live SSH or provider-account run.
+
+- `npm test` passed 583 tests in 86 files; `npm run build` passed.
+- `cargo fmt --all -- --check`, `npm run check:rust` and
+  `npm run test:rust -- --no-fail-fast` passed: 487 passed, 3 ignored.
+  `npm run test:headless` also passed.
+- `npm run test:e2e` passed the environment test and all 17 real-Git Chromium
+  scenarios. That run found and fixed three macOS-only issues: the environment
+  test compared `/var` with `/private/var`; the sidebar ref and folder action
+  buttons needed an explicit Shift+F10/ContextMenu handler because macOS
+  Chromium does not synthesize a context menu event; and Playwright's webserver
+  teardown force-killed the harness, leaving a detached Vite server holding the
+  output pipes open. `playwright.config.ts` now requests graceful `SIGTERM`
+  shutdown.
+- `scripts/test-tui.py` passed 5 consecutive runs after `resize()` began to
+  clear the captured screen so the test waits for the resized redraw before
+  sending keys.
+- `scripts/bench-tui.py --generate` on a new 200,000-commit synthetic merge
+  fixture: release TUI opened in 1,030 ms, paged 2,000 pages in 20,310 ms with
+  877 ms layout/render time, and recorded 50k/100k/150k/200k commit checkpoints
+  at 4.75/9.72/14.87/20.31 s. Peak RSS is Linux-only and was `null` here.
+- `npm run bench:fixtures -- --force` rebuilt the four synthetic fixtures.
+  `npm run bench:backend -- --repos ... --iterations 5` passed. Warm medians on
+  `small` / `large-history` / `wide-status`: `open` 28 / 44 / 29 ms,
+  `tabOpenTotal` 130 / 815 / 801 ms, `snapshotRefresh` 82 / 300 / 757 ms,
+  `status` 49 / 200 / 795 ms, `historyFirstPage` 40 / 553 / 34 ms,
+  `history5000` 128 / 783 / 72 ms, `commitDetail` 11 / 12 / 13 ms, `search`
+  38 / 605 / 22 ms, `rawGitFirst200` 15 / 509 / 11 ms. This run has no
+  commit-graph, clone or app-level timing; it is not a speedup comparison
+  against earlier macOS rows.
+
+Open on this platform: packaged app install/upgrade/signing/notarization,
+native keychain and credential prompts, real SSH remotes, live provider
+accounts, real terminal pinentry, and Linux/WSL runs.
