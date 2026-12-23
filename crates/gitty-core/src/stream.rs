@@ -2,7 +2,7 @@
 use crate::{dto::*, process};
 use std::{
     io::{BufRead, BufReader, Read},
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -57,7 +57,7 @@ impl GitStream {
     ) -> Result<Self> {
         Self::spawn(
             process::git_command(location, args)?,
-            Stdio::null(),
+            process::Input::Null,
             delimiter,
             max_record,
         )
@@ -86,7 +86,12 @@ impl GitStream {
         stream.allow_difference_exit = true;
         Ok(stream)
     }
-    fn spawn(mut command: Command, stdin: Stdio, delimiter: u8, max_record: usize) -> Result<Self> {
+    fn spawn(
+        mut command: Command,
+        stdin: process::Input,
+        delimiter: u8,
+        max_record: usize,
+    ) -> Result<Self> {
         let mut child = process::spawn_piped(&mut command, stdin)?;
         process::note_spawn();
         let stdout = child.stdout.take().unwrap();
@@ -283,6 +288,7 @@ impl Drop for GitStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
     #[test]
     #[cfg(unix)]
     fn paused_small_git_walk_pins_its_pid_and_never_kills_after_reap() {
@@ -369,7 +375,7 @@ mod tests {
         }
         let mut command = Command::new("sh");
         command.args(["-c", "python3 -c 'import os,time; os.setsid(); print(\"ready\", flush=True); time.sleep(3)' & wait"]);
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 128).unwrap();
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 128).unwrap();
         assert_eq!(stream.next().unwrap().unwrap(), b"ready");
         let start = Instant::now();
         drop(stream);
@@ -383,12 +389,12 @@ mod tests {
     fn eof_waits_for_exit_and_cancellation_still_interrupts_finalization() {
         let mut command = Command::new("sh");
         command.args(["-c", "exec 1>&-; sleep 0.1; exit 7"]);
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 128).unwrap();
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 128).unwrap();
         assert_eq!(stream.next().unwrap_err().code, "git");
         let mut command = Command::new("sh");
         command.args(["-c", "exec 1>&-; sleep 60"]);
         let flag = Arc::new(AtomicBool::new(false));
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 128)
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 128)
             .unwrap()
             .with_cancel(flag.clone());
         let canceller = thread::spawn(move || {
@@ -405,7 +411,7 @@ mod tests {
     fn git_exit_errors_are_not_mistaken_for_empty_history() {
         let mut command = Command::new("git");
         command.arg("--gitty-invalid-option");
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 128).unwrap();
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 128).unwrap();
         assert_eq!(stream.next().unwrap_err().code, "git");
     }
     #[test]
@@ -413,7 +419,7 @@ mod tests {
     fn oversized_stream_records_return_explicit_errors() {
         let mut command = Command::new("yes");
         command.arg("a record longer than eight bytes");
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 8).unwrap();
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 8).unwrap();
         assert_eq!(stream.next().unwrap_err().code, "outputLimit");
     }
     #[test]
@@ -421,7 +427,7 @@ mod tests {
     fn dropping_an_unconsumed_stream_reaps_process_and_readers() {
         let mut command = Command::new("yes");
         command.arg("record");
-        let stream = GitStream::spawn(command, Stdio::null(), b'\n', 128).unwrap();
+        let stream = GitStream::spawn(command, process::Input::Null, b'\n', 128).unwrap();
         let id = stream.child.id();
         drop(stream);
         assert_eq!(unsafe { libc::kill(id as i32, 0) }, -1);
@@ -432,7 +438,7 @@ mod tests {
         let mut command = Command::new("sleep");
         command.arg("60");
         let flag = Arc::new(AtomicBool::new(false));
-        let mut stream = GitStream::spawn(command, Stdio::null(), b'\n', 8)
+        let mut stream = GitStream::spawn(command, process::Input::Null, b'\n', 8)
             .unwrap()
             .with_cancel(flag.clone());
         let id = stream.child.id();

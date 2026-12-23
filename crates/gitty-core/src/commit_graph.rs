@@ -7,7 +7,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -63,7 +63,7 @@ fn run_write(mut command: Command, control: &Control) -> Result<process::Output>
             "History acceleration was cancelled",
         ));
     }
-    let mut child = process::spawn_piped(&mut command, Stdio::null())?;
+    let mut child = process::spawn_piped(&mut command, process::Input::Null)?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let overflow = Arc::new(AtomicBool::new(false));

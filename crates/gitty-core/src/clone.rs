@@ -10,7 +10,7 @@ use crate::{
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc, Arc, Mutex,
@@ -746,7 +746,7 @@ fn run_clone(
     if control.cancelled() {
         return Err(cancelled_error());
     }
-    let mut child = process::spawn_piped(&mut command, Stdio::null())?;
+    let mut child = process::spawn_piped(&mut command, process::Input::Null)?;
     let overflow = Arc::new(AtomicBool::new(false));
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();

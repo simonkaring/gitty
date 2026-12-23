@@ -4,7 +4,7 @@ use crate::dto::{Error, RepositoryLocation, Result};
 use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
@@ -90,6 +90,81 @@ pub(crate) enum ProcessEvent {
     Exited(std::io::Result<ExitStatus>),
     Captured,
 }
+
+/// Bounded stdin source for a child: empty or an anonymous file holding input.
+pub(crate) enum Input {
+    Null,
+    File(std::fs::File),
+}
+impl Input {
+    fn into_stdio(self) -> Stdio {
+        match self {
+            Input::Null => Stdio::null(),
+            Input::File(file) => file.into(),
+        }
+    }
+}
+
+/// A spawned child with its captured output streams. Unix keeps a variant for
+/// the terminal worker's direct `posix_spawn` launch so `setsid` does not force
+/// a `fork()` whose cost grows with the TUI's memory.
+#[cfg(unix)]
+pub(crate) struct Child {
+    process: UnixProcess,
+    pub stdout: Option<Box<dyn Read + Send>>,
+    pub stderr: Option<Box<dyn Read + Send>>,
+}
+#[cfg(unix)]
+enum UnixProcess {
+    Std(std::process::Child),
+    Spawned { pid: libc::pid_t },
+}
+#[cfg(unix)]
+impl Child {
+    fn from_std(mut child: std::process::Child) -> Self {
+        let stdout = child
+            .stdout
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>);
+        let stderr = child
+            .stderr
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>);
+        Self {
+            process: UnixProcess::Std(child),
+            stdout,
+            stderr,
+        }
+    }
+    fn id(&self) -> u32 {
+        match &self.process {
+            UnixProcess::Std(child) => child.id(),
+            UnixProcess::Spawned { pid } => *pid as u32,
+        }
+    }
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        match &mut self.process {
+            UnixProcess::Std(child) => child.wait(),
+            UnixProcess::Spawned { pid } => {
+                use std::os::unix::process::ExitStatusExt;
+                loop {
+                    let mut status = 0;
+                    let result = unsafe { libc::waitpid(*pid, &mut status, 0) };
+                    if result == -1 {
+                        let error = std::io::Error::last_os_error();
+                        if error.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                    return Ok(ExitStatus::from_raw(status));
+                }
+            }
+        }
+    }
+}
+#[cfg(not(unix))]
+pub(crate) type Child = std::process::Child;
 
 #[cfg(unix)]
 struct UnixChild {
@@ -900,40 +975,239 @@ pub(crate) fn terminal_cancelled() -> bool {
     })
 }
 
-pub(crate) fn spawn_piped(command: &mut Command, stdin: Stdio) -> Result<Child> {
+pub(crate) fn spawn_piped(command: &mut Command, stdin: Input) -> Result<Child> {
     if terminal_cancelled() {
         return Err(Error::new("cancelled", "Terminal client closed."));
     }
-    command
-        .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         if TERMINAL_CANCEL.with(|flag| flag.borrow().is_some()) {
-            // setsid also creates the process group used by process-tree cleanup.
-            unsafe {
-                command.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        Err(std::io::Error::last_os_error())
-                    } else {
-                        Ok(())
-                    }
-                });
-            }
-        } else {
-            command.process_group(0);
+            return spawn_terminal(command, stdin);
         }
+        command.process_group(0);
+        command
+            .stdin(stdin.into_stdio())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        return command
+            .spawn()
+            .map(Child::from_std)
+            .map_err(|e| Error::new("processStart", e.to_string()));
     }
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
+        command
+            .stdin(stdin.into_stdio())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        command
+            .spawn()
+            .map_err(|e| Error::new("processStart", e.to_string()))
+    }
+}
+
+/// Terminal-worker launch: a new session removes the controlling terminal so
+/// hooks and helpers cannot prompt, and makes the child its own process group
+/// for cleanup. Direct `posix_spawn` avoids std's `fork()` fallback from the
+/// old `pre_exec` hook; that fork cost grew with every loaded commit.
+#[cfg(unix)]
+fn spawn_terminal(command: &mut Command, stdin: Input) -> Result<Child> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if command.get_current_dir().is_none() {
+        return posix_spawn_isolated(command, stdin);
+    }
+    use std::os::unix::process::CommandExt;
+    // A working-directory override, or another Unix target, keeps the portable
+    // hook. Terminal Git commands use `-C`, so normal TUI work takes the fast path.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
     }
     command
+        .stdin(stdin.into_stdio())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
         .spawn()
+        .map(Child::from_std)
         .map_err(|e| Error::new("processStart", e.to_string()))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn posix_spawn_isolated(command: &mut Command, stdin: Input) -> Result<Child> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+
+    // POSIX_SPAWN_SETSID values from <sys/spawn.h> (macOS) and <spawn.h> (Linux).
+    #[cfg(target_os = "macos")]
+    const SETSID_FLAG: libc::c_short = 0x0400;
+    #[cfg(target_os = "linux")]
+    const SETSID_FLAG: libc::c_short = libc::POSIX_SPAWN_SETSID;
+    const SIGDEF_FLAG: libc::c_short = 0x0004;
+
+    fn spawn_error(code: libc::c_int) -> Error {
+        Error::new(
+            "processStart",
+            std::io::Error::from_raw_os_error(code).to_string(),
+        )
+    }
+    fn check(code: libc::c_int) -> Result<()> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(spawn_error(code))
+        }
+    }
+    fn bytes(value: &std::ffi::OsStr) -> Result<CString> {
+        CString::new(value.as_bytes())
+            .map_err(|_| Error::new("processStart", "argument contains a NUL byte"))
+    }
+    fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0 as libc::c_int; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        for fd in fds {
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+        Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+    }
+
+    let program = bytes(command.get_program())?;
+    let mut argv_strings = vec![program];
+    for arg in command.get_args() {
+        argv_strings.push(bytes(arg)?);
+    }
+    // Start from the inherited environment, then apply the command's changes.
+    let mut envs: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => {
+                if let Some(slot) = envs.iter_mut().find(|(k, _)| k == key) {
+                    slot.1 = value.to_os_string();
+                } else {
+                    envs.push((key.to_os_string(), value.to_os_string()));
+                }
+            }
+            None => envs.retain(|(k, _)| k != key),
+        }
+    }
+    let env_strings: Vec<CString> = envs
+        .iter()
+        .map(|(key, value)| {
+            let mut entry = key.as_bytes().to_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(value.as_bytes());
+            CString::new(entry)
+                .map_err(|_| Error::new("processStart", "environment contains a NUL byte"))
+        })
+        .collect::<Result<_>>()?;
+
+    let mut argv: Vec<*mut libc::c_char> = argv_strings
+        .iter()
+        .map(|arg| arg.as_ptr() as *mut libc::c_char)
+        .collect();
+    argv.push(std::ptr::null_mut());
+    let mut envp: Vec<*mut libc::c_char> = env_strings
+        .iter()
+        .map(|entry| entry.as_ptr() as *mut libc::c_char)
+        .collect();
+    envp.push(std::ptr::null_mut());
+
+    let (out_read, out_write) = pipe().map_err(|e| Error::new("processStart", e.to_string()))?;
+    let (err_read, err_write) = pipe().map_err(|e| Error::new("processStart", e.to_string()))?;
+
+    let mut actions = std::mem::MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
+    let mut attr = std::mem::MaybeUninit::<libc::posix_spawnattr_t>::uninit();
+    let mut actions_ready = false;
+    let mut attr_ready = false;
+    let result = (|| -> Result<Child> {
+        check(unsafe { libc::posix_spawn_file_actions_init(actions.as_mut_ptr()) })?;
+        actions_ready = true;
+        let actions_ptr = actions.as_mut_ptr();
+        match &stdin {
+            Input::Null => check(unsafe {
+                libc::posix_spawn_file_actions_addopen(
+                    actions_ptr,
+                    0,
+                    c"/dev/null".as_ptr(),
+                    libc::O_RDONLY,
+                    0,
+                )
+            })?,
+            Input::File(file) => {
+                let fd = file.as_raw_fd();
+                if fd != 0 {
+                    check(unsafe { libc::posix_spawn_file_actions_adddup2(actions_ptr, fd, 0) })?;
+                }
+            }
+        }
+        let out_fd = out_write.as_raw_fd();
+        let err_fd = err_write.as_raw_fd();
+        if out_fd != 1 {
+            check(unsafe { libc::posix_spawn_file_actions_adddup2(actions_ptr, out_fd, 1) })?;
+        }
+        if err_fd != 2 {
+            check(unsafe { libc::posix_spawn_file_actions_adddup2(actions_ptr, err_fd, 2) })?;
+        }
+        check(unsafe { libc::posix_spawnattr_init(attr.as_mut_ptr()) })?;
+        attr_ready = true;
+        let attr_ptr = attr.as_mut_ptr();
+        // Rust ignores SIGPIPE; children reset it to the default action.
+        let mut defaults: libc::sigset_t = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigemptyset(&mut defaults);
+            libc::sigaddset(&mut defaults, libc::SIGPIPE);
+        }
+        check(unsafe { libc::posix_spawnattr_setsigdefault(attr_ptr, &defaults) })?;
+        check(unsafe { libc::posix_spawnattr_setflags(attr_ptr, SETSID_FLAG | SIGDEF_FLAG) })?;
+        let mut pid: libc::pid_t = 0;
+        let code = unsafe {
+            libc::posix_spawnp(
+                &mut pid,
+                argv_strings[0].as_ptr(),
+                actions_ptr,
+                attr_ptr,
+                argv.as_ptr(),
+                envp.as_ptr(),
+            )
+        };
+        if code != 0 {
+            return Err(spawn_error(code));
+        }
+        drop(out_write);
+        drop(err_write);
+        Ok(Child {
+            process: UnixProcess::Spawned { pid },
+            stdout: Some(Box::new(std::fs::File::from(out_read))),
+            stderr: Some(Box::new(std::fs::File::from(err_read))),
+        })
+    })();
+    if actions_ready {
+        unsafe {
+            libc::posix_spawn_file_actions_destroy(actions.as_mut_ptr());
+        }
+    }
+    if attr_ready {
+        unsafe {
+            libc::posix_spawnattr_destroy(attr.as_mut_ptr());
+        }
+    }
+    result
 }
 /// Waits for exit and both readers, or until `failure` asks to stop. The outer
 /// error (stop request or lost waiter) means the child is still to be killed.
@@ -1007,12 +1281,12 @@ pub fn run_for(mut command: Command, timeout: Duration) -> Result<Output> {
     run_with_timeout(&mut command, timeout)
 }
 fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Output> {
-    run_with_stdin(command, timeout, Stdio::null())
+    run_with_stdin(command, timeout, Input::Null)
 }
 pub(crate) fn run_with_stdin(
     command: &mut Command,
     timeout: Duration,
-    stdin: Stdio,
+    stdin: Input,
 ) -> Result<Output> {
     run_with_stdin_budget(command, timeout, PROMPT_OVERALL_TIMEOUT, stdin)
 }
@@ -1020,7 +1294,7 @@ fn run_with_stdin_budget(
     command: &mut Command,
     timeout: Duration,
     overall: Duration,
-    stdin: Stdio,
+    stdin: Input,
 ) -> Result<Output> {
     // Native bridge tokens live in env; WSL forwards them as env argv. Never
     // recognize arbitrary/global tokens, only currently registered scopes.
@@ -1444,7 +1718,7 @@ pub fn run_with_input_for(
 /// Bounded stdin backed by an anonymous file. It supplies EOF without a pipe
 /// writer that could deadlock against full stdout/stderr pipes. WSL requests pass
 /// this handle to wsl.exe using the same command runner.
-pub(crate) fn input_stdio(input: &[u8], max_input: usize) -> Result<Stdio> {
+pub(crate) fn input_stdio(input: &[u8], max_input: usize) -> Result<Input> {
     if input.len() > max_input {
         return Err(Error::new(
             "inputLimit",
@@ -1454,7 +1728,7 @@ pub(crate) fn input_stdio(input: &[u8], max_input: usize) -> Result<Stdio> {
     let mut file = tempfile::tempfile()?;
     file.write_all(input)?;
     file.seek(SeekFrom::Start(0))?;
-    Ok(file.into())
+    Ok(Input::File(file))
 }
 fn checked_output(o: Output) -> Result<Vec<u8>> {
     if !o.success {
@@ -1553,7 +1827,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "exit 7"]);
         let (sender, receiver) = mpsc::channel();
-        let mut waiter = ChildWait::new(command.spawn().unwrap(), sender).unwrap();
+        let mut waiter = ChildWait::new(Child::from_std(command.spawn().unwrap()), sender).unwrap();
         match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
             ProcessEvent::Exited(status) => assert_eq!(status.unwrap().code(), Some(7)),
             _ => panic!("unexpected reader event"),
@@ -1593,13 +1867,48 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn terminal_worker_spawns_an_isolated_session_with_bounded_input() {
+        let worker = thread::spawn(|| {
+            terminal_worker(Arc::new(AtomicBool::new(false)));
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf ok"]);
+            let output = run_with_stdin(&mut command, Duration::from_secs(5), Input::Null).unwrap();
+            assert!(output.success);
+            assert_eq!(output.stdout, b"ok");
+
+            let mut command = Command::new("cat");
+            let output = run_with_stdin(
+                &mut command,
+                Duration::from_secs(5),
+                input_stdio(b"bounded\n", 64).unwrap(),
+            )
+            .unwrap();
+            assert!(output.success);
+            assert_eq!(output.stdout, b"bounded\n");
+
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            let child = spawn_piped(&mut command, Input::Null).unwrap();
+            let pid = child.id() as libc::pid_t;
+            assert_eq!(unsafe { libc::getsid(pid) }, pid);
+            assert_eq!(unsafe { libc::getpgid(pid) }, pid);
+            let (sender, _receiver) = mpsc::channel();
+            let mut waiter = ChildWait::new(child, sender).unwrap();
+            waiter.kill();
+            waiter.reap();
+        });
+        worker.join().unwrap();
+    }
+
+    #[test]
     #[cfg(unix)]
     fn unix_exit_notification_preserves_signal_status() {
         use std::os::unix::process::{CommandExt, ExitStatusExt};
         let mut command = Command::new("sleep");
         command.arg("60").process_group(0);
         let (sender, receiver) = mpsc::channel();
-        let mut waiter = ChildWait::new(command.spawn().unwrap(), sender).unwrap();
+        let mut waiter = ChildWait::new(Child::from_std(command.spawn().unwrap()), sender).unwrap();
         waiter.kill();
         match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
             ProcessEvent::Exited(status) => {
@@ -1816,7 +2125,7 @@ mod tests {
             &mut overall,
             Duration::from_millis(40),
             Duration::from_millis(120),
-            Stdio::null(),
+            Input::Null,
         )
         .err()
         .unwrap();
