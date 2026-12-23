@@ -349,8 +349,10 @@ runs after a warm-up. History on screen on `large-history` (100k commits): 367 m
 Gitty TUI, 307 ms gitui, 1.20 s lazygit, 132 ms tig; on linux (1,510,572
 commits): 2.36 s, 306 ms, 1.42 s and 453 ms. Refresh: lazygit 1.02 s by itself;
 Gitty TUI 3.06 s and tig 1.02 s after their refresh key. Search 500 back on
-`large-history`: Gitty TUI 3.44 s, gitui 3.27 s; on linux Gitty refuses with
-the non-UTF-8 contract error and gitui shows nothing within 30 s. Resident
+`large-history`: Gitty TUI 3.44 s, gitui 3.27 s; on linux Gitty refused with
+the non-UTF-8 contract error and gitui showed nothing within 30 s. That run
+predates the [search change](history-search.md) that matches undecodable
+metadata; the terminal benchmark has not been rerun. Resident
 memory and idle CPU two minutes after launch on linux: Gitty TUI 271 MB / 0.1%,
 gitui 88 MB / 0.9%, lazygit 674 MB / 0.4%, tig 1,790 MB / 105% — tig is still
 reading the whole log there, which matches its published minutes-long number.

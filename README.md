@@ -101,12 +101,12 @@ Same machine and method, in a 160×48 pseudo console; searches use the subject's
 | Refresh, 100k-commit repo | after `r`: 510 ms | not measured¹ | 1.11 s by itself | after `R`: 354 ms |
 | Refresh, Linux kernel | after `r`: 3.06 s | not measured¹ | 1.02 s by itself | after `R`: 1.02 s |
 | Find a commit 500 back, 100k-commit repo | 3.44 s | 3.27 s | not measured² | not measured² |
-| Find a commit 500 back, Linux kernel | refuses³ | not shown⁴ | not measured² | not measured² |
+| Find a commit 500 back, Linux kernel | fails³ | not shown⁴ | not measured² | not measured² |
 | Memory after 2 min, Linux kernel | 271 MB | 88 MB | 674 MB | 1,790 MB |
 | Idle CPU, Linux kernel | 0.1% | 0.9% | 0.4% | 105%⁵ |
 | Installed size | 6.1 MB | 9.0 MB | 20 MB | 0.7 MB |
 
-Apple M1 Pro (16 GB), macOS 27.2.1, Git 2.54, 2026-12-14, `npm run bench:tui --runs 3`. All four clients run the same scenarios on the same repositories, read from the terminal's screen, so these numbers can be compared with each other. Memory is the sum of resident bytes over the client's live process tree, so shared pages can be counted twice. ¹ gitui only refreshes when told to, and its key was not measured here. ² lazygit's `/` filters the list and tig's `/` jumps between matches; neither has a find-a-commit search this runner can time the same way. ³ "Non-UTF-8 Git paths or metadata cannot be represented by the JSON contract", the same Gitty bug as on Windows. ⁴ Not shown within 30 s. ⁵ tig keeps reading the whole log: at 2 minutes its process tree still uses about one core and passes 1.7 GB, which is why its published row below takes minutes.
+Apple M1 Pro (16 GB), macOS 27.2.1, Git 2.54, 2026-12-14, `npm run bench:tui --runs 3`. All four clients run the same scenarios on the same repositories, read from the terminal's screen, so these numbers can be compared with each other. Memory is the sum of resident bytes over the client's live process tree, so shared pages can be counted twice. ¹ gitui only refreshes when told to, and its key was not measured here. ² lazygit's `/` filters the list and tig's `/` jumps between matches; neither has a find-a-commit search this runner can time the same way. ³ In this run, non-UTF-8 commit metadata stopped search ("Non-UTF-8 Git paths or metadata cannot be represented by the JSON contract"). Search now tolerates undecodable metadata; this benchmark has not been rerun. ⁴ Not shown within 30 s. ⁵ tig keeps reading the whole log: at 2 minutes its process tree still uses about one core and passes 1.7 GB, which is why its published row below takes minutes.
 
 ### UI clients (macOS)
 
