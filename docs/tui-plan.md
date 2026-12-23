@@ -191,9 +191,12 @@ useful at 80 columns, and loading another page must not redraw existing lanes.
 
 All milestones are implemented in `gitty-cli tui`. Writes are enabled on macOS
 and Linux; Windows builds are read-only until console isolation, cleanup, and
-askpass are verified there. Not yet exercised: real terminal pinentry
-signing, Git Credential Manager, SSH passphrase prompts, and an interactive
-manual session in a non-PTY-emulated terminal.
+askpass are verified there. On macOS (2026-12-23), real prompt checks exercised
+an `osxkeychain` credential helper and the SSH passphrase prompt against a
+loopback `sshd`; terminal `pinentry-curses` cannot prompt in the isolated
+session, so signing needs a GUI pinentry or a cached agent passphrase. Still
+not exercised: Git Credential Manager, GUI pinentry prompts, non-macOS prompt
+checks, and an interactive manual session in a non-PTY-emulated terminal.
 
 Run the local smoke test with `cargo build -p gitty-cli && python3 scripts/test-tui.py`.
 It uses a macOS or Linux pseudo-terminal and disposable repositories; it does

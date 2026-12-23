@@ -342,9 +342,19 @@ race. The TUI terminal worker also switched to direct `posix_spawn` with
 benchmark from 20.3 s to 17.4/16.9 s with flat spawn latency.
 `.github/workflows/checks.yml` adds Linux frontend/headless checks and the TUI
 PTY smoke for pushes and pull requests, but has not been observed on GitHub
-Actions from this checkout.[^checks] Packaged desktop, signing/notarization,
-live SSH/provider accounts and Linux/WSL remain open; see
+Actions from this checkout.[^checks] Production packaged desktop,
+signing/notarization, live provider accounts, Git Credential Manager/GUI
+pinentry, non-loopback SSH and Linux/WSL remain open; see
 [host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
+
+Also on 2026-12-23, a local macOS packaged build (Apple Development signature,
+no notarization) produced a DMG-installed copy that opened a disposable
+repository; the `aarch64-apple-darwin` CLI artifact passed `doctor`,
+`capabilities`, special-path stage/commit and stdio checks. TUI prompt checks
+covered `osxkeychain` credential reuse, a loopback `sshd` passphrase prompt, and
+a visible terminal-pinentry signing failure with no state change; a cached
+agent passphrase signed a commit. See
+[artifact and prompt evidence](../agent-native-platform-verification.md#macos-packaged-desktop-cli-artifact-and-prompt-checks-2026-12-23).
 
 ## Phase 3
 

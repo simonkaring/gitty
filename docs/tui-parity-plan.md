@@ -53,8 +53,19 @@ Linux CI: `.github/workflows/checks.yml` runs frontend tests/build, formatting,
 headless compiler/tests, then `python3 scripts/test-tui.py` on `ubuntu-latest`
 for pushes and pull requests. The workflow has not been observed on GitHub
 Actions from this checkout, so Linux session isolation, terminal restore and
-live credential helpers remain unverified here. Windows writes remain gated,
-and real pinentry/GCM/SSH prompts are untested.
+live credential helpers remain unverified here. Windows writes remain gated;
+non-macOS prompt checks and real Git Credential Manager/GUI pinentry prompts
+remain untested.
+
+Real prompt checks on macOS (2026-12-23, release CLI): a loopback smart-HTTP
+fixture with `credential.helper=osxkeychain` prompted once through the TUI
+askpass and reused the stored keychain credential on a second fetch; a
+passphrase-protected key against a real loopback `sshd` showed
+`SSH key passphrase (masked)` and completed the fetch; terminal
+`pinentry-curses` cannot prompt in the isolated session, so a signed commit
+fails visibly without changing HEAD or the index, while a cached agent
+passphrase signs and shows `Committed <oid>`. Details are in
+[host evidence](agent-native-platform-verification.md#macos-packaged-desktop-cli-artifact-and-prompt-checks-2026-12-23).
 
 Done when the smoke test passes in CI on Linux and has been run by hand on
 Windows, and the README no longer says writes are macOS-only.

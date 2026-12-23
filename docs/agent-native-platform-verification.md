@@ -154,6 +154,63 @@ signed artifact, live SSH or provider-account run.
   commit-graph, clone or app-level timing; it is not a speedup comparison
   against earlier macOS rows.
 
-Open on this platform: packaged app install/upgrade/signing/notarization,
-native keychain and credential prompts, real SSH remotes, live provider
-accounts, real terminal pinentry, and Linux/WSL runs.
+Open on this platform: production packaged install/upgrade/signing/notarization,
+packaged-desktop keychain and file-picker prompts, live provider accounts,
+Git Credential Manager and GUI pinentry prompts, non-loopback SSH hosts, and
+Linux/WSL runs.
+
+### macOS packaged desktop, CLI artifact and prompt checks, 2026-12-23
+
+Apple M1 Pro, 16 GiB, macOS 27.2.1 (arm64), Git 2.54.0, Rust 1.98.1, Node
+26.15.0. Checkout `eb12376`, same host as the host checks above. These are
+local artifact and prompt checks, not production package acceptance, live
+accounts or a non-loopback SSH host.
+
+- **Packaged desktop:** `APPLE_SIGNING_IDENTITY="Apple Development: simonkaring@gmail.com (UB9M3BR745)" npm run desktop:build`
+  built `target/release/bundle/macos/Gitty.app` and
+  `Gitty_0.1.0_aarch64.dmg` (DMG SHA-256
+  `3c694cb813574db0fce8defa01c201c88d2513c16e4558b91249a5f49eed4e4f`; app
+  executable `70a44f88edf81cecad00d8752d77fbda1d13749159ae110ada44487c89bbfa94`).
+  `codesign --verify --deep --strict` passed for the Apple Development
+  signature; `spctl -a -vv --type execute` rejected it and Tauri skipped
+  notarization because no notarization credentials were supplied. The DMG was
+  mounted, `Gitty.app` was copied from it to a temporary directory, and it was
+  launched with a disposable repository path. The app opened that repository
+  with its history row, commit detail and `readme.txt` visible; recents updated
+  to the path and the app exited after an Apple Events quit. A macOS Documents
+  folder access prompt appeared and was not granted. Not exercised: install
+  into `/Applications`, uninstall, upgrade/rollback, native file/folder pickers,
+  packaged-desktop sign-in/keychain prompts, accessibility and notarized
+  distribution.
+- **CLI release artifact:** `npm run package:cli -- --out-dir /tmp/gitty-cli-artifact`
+  built an `aarch64-apple-darwin` `gitty-cli` (SHA-256
+  `ee4a5e0bf020f8af4bd45128aed332d40b3c490991136ca124e5b2dc673c1be0`;
+  manifest version 0.1.0, target `aarch64-apple-darwin`). On this host
+  `doctor --json` reported Git 2.54.0 and `platform: macos`; `capabilities --json`
+  reported `locations: native, ssh` and `accountPolicy: disabled`. On a
+  disposable repository, `stage` and `commit` handled paths containing a space,
+  Unicode text, a leading dash and a newline; the index bytes matched the
+  selected names. A `serve --stdio` session returned capabilities, opened the
+  repository, read its snapshot and history, and closed cleanly. Only this
+  host target was built; Linux and Windows artifacts remain open.
+- **TUI prompt checks (release CLI):**
+  - `credential.helper=osxkeychain` against a loopback smart-HTTP basic-auth
+    fixture: the first fetch prompted for username and password through the TUI
+    askpass, completed, and stored the credential in the login keychain; a
+    second fetch after a new remote commit updated the tracking ref with no
+    prompt. The temporary keychain item was deleted afterwards.
+  - A passphrase-protected ed25519 key against a real loopback `/usr/sbin/sshd`
+    on an ephemeral port (temporary host key and authorized key file): the TUI
+    showed `SSH key passphrase (masked)`; after entry the fetch completed and
+    the sshd log recorded `Accepted publickey`. The test invoked the real
+    `/usr/bin/ssh` through a PATH wrapper adding `-F` with an isolated config,
+    because Gitty fixes `core.sshCommand` and OpenSSH reads `~/.ssh` from the
+    passwd home rather than `$HOME`.
+  - A passphrase-protected GPG key (Homebrew gnupg 2.5.24, `pinentry-curses`)
+    with a fresh agent: the TUI commit failed visibly with
+    `gpg failed to sign the data` and did not create a commit; HEAD and the
+    staged file were unchanged and the TUI stayed responsive and exited
+    cleanly. With the passphrase already cached in the agent, the TUI committed
+    and displayed `Committed <oid>`; the commit carried a `gpgsig` header.
+    Terminal pinentry cannot prompt inside the isolated session; GUI pinentry
+    and Git Credential Manager prompts were not tested.
