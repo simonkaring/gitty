@@ -39,9 +39,10 @@ Nothing else matters to most users until this is done.
 3. Windows: confirm console isolation and that Windows OpenSSH calls our
    askpass helper. Add a ConPTY smoke test (or a documented manual checklist
    if automation isn't feasible), then turn on `WRITES` for Windows.
-4. Still to test on every platform: terminal pinentry signing, Git Credential
-   Manager and SSH passphrase prompts (the [first-release
-   status](tui-plan.md#status) lists these as untested).
+4. Still to test on Linux and Windows: terminal pinentry signing, Git Credential
+   Manager and SSH passphrase prompts. On macOS (2026-12-23) real prompt checks
+   now cover helper credentials, SSH passphrase, terminal-pinentry failure,
+   cached-agent and GUI `pinentry-mac` signing, and bundled GCM GUI prompting.
 
 macOS PTY smoke: `scripts/test-tui.py` passed 5 consecutive runs on 2026-12-23
 (Apple M1 Pro, macOS 27.2.1, Git 2.54.0, Rust 1.98.1) after `resize()` began to
@@ -54,8 +55,7 @@ headless compiler/tests, then `python3 scripts/test-tui.py` on `ubuntu-latest`
 for pushes and pull requests. The workflow has not been observed on GitHub
 Actions from this checkout, so Linux session isolation, terminal restore and
 live credential helpers remain unverified here. Windows writes remain gated;
-non-macOS prompt checks and real Git Credential Manager/GUI pinentry prompts
-remain untested.
+non-macOS prompt checks remain untested.
 
 Real prompt checks on macOS (2026-12-23, release CLI): a loopback smart-HTTP
 fixture with `credential.helper=osxkeychain` prompted once through the TUI
@@ -64,7 +64,11 @@ passphrase-protected key against a real loopback `sshd` showed
 `SSH key passphrase (masked)` and completed the fetch; terminal
 `pinentry-curses` cannot prompt in the isolated session, so a signed commit
 fails visibly without changing HEAD or the index, while a cached agent
-passphrase signs and shows `Committed <oid>`. Details are in
+passphrase signs and shows `Committed <oid>`. GUI `pinentry-mac` also signed the
+TUI commit after the test entered its passphrase. The bundled GCM 2.9.1
+configured as the repository helper opened its GUI credential dialog for a
+loopback fetch and reused the stored credential on a second fetch. Details are
+in
 [host evidence](agent-native-platform-verification.md#macos-packaged-desktop-cli-artifact-and-prompt-checks-2026-12-23).
 
 Done when the smoke test passes in CI on Linux and has been run by hand on

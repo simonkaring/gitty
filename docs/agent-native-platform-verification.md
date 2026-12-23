@@ -155,16 +155,16 @@ signed artifact, live SSH or provider-account run.
   against earlier macOS rows.
 
 Open on this platform: production packaged install/upgrade/signing/notarization,
-packaged-desktop keychain and file-picker prompts, live provider accounts,
-Git Credential Manager and GUI pinentry prompts, non-loopback SSH hosts, and
-Linux/WSL runs.
+packaged-desktop keychain and file-picker prompts, live Azure DevOps provider
+accounts, non-loopback SSH hosts, and Linux/WSL runs.
 
 ### macOS packaged desktop, CLI artifact and prompt checks, 2026-12-23
 
 Apple M1 Pro, 16 GiB, macOS 27.2.1 (arm64), Git 2.54.0, Rust 1.98.1, Node
 26.15.0. Checkout `eb12376`, same host as the host checks above. These are
-local artifact and prompt checks, not production package acceptance, live
-accounts or a non-loopback SSH host.
+local artifact and prompt checks, not production package acceptance, Azure
+DevOps live accounts or a non-loopback SSH host; the live GitHub and GitLab
+checks are recorded below.
 
 - **Packaged desktop:** `APPLE_SIGNING_IDENTITY="Apple Development: simonkaring@gmail.com (UB9M3BR745)" npm run desktop:build`
   built `target/release/bundle/macos/Gitty.app` and
@@ -212,5 +212,132 @@ accounts or a non-loopback SSH host.
     staged file were unchanged and the TUI stayed responsive and exited
     cleanly. With the passphrase already cached in the agent, the TUI committed
     and displayed `Committed <oid>`; the commit carried a `gpgsig` header.
-    Terminal pinentry cannot prompt inside the isolated session; GUI pinentry
-    and Git Credential Manager prompts were not tested.
+    Terminal pinentry cannot prompt inside the isolated session.
+  - GUI pinentry (Homebrew `pinentry-mac` 1.3.1.1) with a fresh GPG agent:
+    the TUI commit opened a `pinentry-mac` process; after the test entered the
+    passphrase through macOS System Events, the TUI displayed `Committed <oid>`
+    and the new commit carried a `gpgsig` header. The test used a temporary
+    `GNUPGHOME` and killed the agent afterwards.
+  - Bundled Git Credential Manager 2.9.1 (`target/release/gcm/git-credential-manager`)
+    configured as the repository credential helper, with a temporary `HOME`,
+    `credential.credentialStore=plaintext` and `GCM_TRACE` outside the repo:
+    against a loopback smart-HTTP basic-auth fixture, the TUI fetch opened the
+    GCM GUI dialog (`Enter your credentials for http://127.0.0.1:<port>`).
+    After entering the fixture username and password, the fetch completed and
+    updated the remote-tracking ref; a second fetch after a new remote commit
+    reused the stored credential with no prompt. This tests the bundled GCM
+    executable in the release TUI with an explicitly configured helper; the
+    desktop app's automatic fallback injection was not exercised.
+
+### macOS live GitHub provider check, 2026-12-23
+
+Apple M1 Pro, 16 GiB, macOS 27.2.1 (arm64), release CLI artifact
+`aarch64-apple-darwin` from `/tmp/gitty-cli-artifact/gitty-cli`. This check used
+the existing macOS keychain credential for GitHub user `simonkaring` (API
+scopes reported: `gist, repo, workflow`) through `serve --stdio
+--accounts-file`; no token values are recorded here.
+
+- **Create disposable repo:** GitHub REST created private repository
+  `simonkaring/gitty-live-check-20261223-8699b2` with an initial `main` commit.
+- **Token connect and list:** `provider_connect_token` verified the token and
+  stored it in the OS credential store; the temporary metadata file held no
+  token. `list_provider_accounts` returned the account with `oauth: false`.
+- **Discovery:** `provider_repositories` found the private test repository on
+  page 1 with clone URL `https://github.com/simonkaring/gitty-live-check-20261223-8699b2.git`.
+- **Account clone:** `repository_clone` with `accountId` cloned it successfully;
+  `.git/config` contained no token or Authorization header, and the clone
+  history showed the initial commit.
+- **Pull requests:** after a feature branch commit and push with ordinary Git
+  credentials, `provider_pull_requests` returned an empty list;
+  `provider_create_pull_request` created PR #1 (`Gitty live check PR`, source
+  `gitty-live-check`, target `main`, state `open`, URL
+  `https://github.com/simonkaring/gitty-live-check-20261223-8699b2/pull/1`).
+  The GitHub API and a second Gitty list call both returned the PR. The
+  unrelated `README.md` bytes and local `main` commit were unchanged.
+- **Disconnect:** `provider_disconnect` removed the metadata entry, and the
+  keychain lookup for that account ID then failed.
+- **Cleanup limitation:** PR #1 was closed and the test branch deleted via the
+  GitHub API. Deleting the disposable repository returned HTTP 403 because the
+  existing token lacks the `delete_repo` scope; the private repository remains
+  and needs manual deletion or a token with that scope.
+
+Not covered by this token check: GitHub browser OAuth (recorded in the next
+section), Azure DevOps and GitLab live accounts, account-backed push fallback,
+and the packaged desktop sign-in UI.
+
+### macOS live GitHub browser OAuth check, 2026-12-23
+
+Apple M1 Pro, macOS 27.2.1 (arm64), release CLI artifact
+`aarch64-apple-darwin` from `/tmp/gitty-cli-artifact/gitty-cli`. The browser
+device flow (`provider_oauth_start`/`provider_oauth_poll`) connected GitHub
+user `simonkaring` with `oauth: true`; the OAuth token was stored in the macOS
+keychain and the temporary metadata file held no token. No token values are
+recorded here.
+
+- **Discovery and clone:** `provider_repositories` found the existing private
+  test repository on page 1. `repository_clone` with the OAuth `accountId`
+  cloned it successfully; `.git/config` contained no token or Authorization
+  header.
+- **Pull requests:** after a feature branch commit and push with ordinary Git
+  keychain credentials, `provider_pull_requests` returned an empty list and
+  `provider_create_pull_request` created PR #2 (`Gitty live OAuth check PR`,
+  source `gitty-live-oauth`, target `main`, state `open`, URL
+  `https://github.com/simonkaring/gitty-live-check-20261223-8699b2/pull/2`).
+  The GitHub API and a second Gitty list call both returned the PR. The
+  unrelated `README.md` bytes and local `main` commit were unchanged.
+- **Disconnect:** `provider_disconnect` removed the metadata entry, and the
+  keychain lookup for that OAuth account ID then failed. The two pre-existing
+  GitHub account keychain items remained present.
+- **Cleanup limitation:** PR #2 was closed and the test branch deleted via the
+  GitHub API. Deleting repository `simonkaring/gitty-live-check-20261223-8699b2`
+  still returns HTTP 403 because neither available GitHub credential has the
+  `delete_repo` scope; the private repository remains and needs manual deletion
+  or a token with that scope.
+
+Not covered here: account-backed push fallback and the packaged desktop sign-in
+UI.
+
+### macOS live GitLab browser OAuth check, 2026-12-23
+
+Apple M1 Pro, macOS 27.2.1 (arm64), release CLI artifact
+`aarch64-apple-darwin` from `/tmp/gitty-cli-artifact/gitty-cli`. The provider's
+OAuth application first rejected Gitty's scopes (`api read_user
+write_repository`) with `invalid_scope`; after the application was updated to
+allow those scopes, the browser device flow connected GitLab user `skaring`
+with `oauth: true`. The OAuth token was stored in the macOS keychain and the
+temporary metadata file held no token. No token values are recorded here.
+
+- **Create disposable project:** GitLab REST created private project
+  `skaring/gitty-live-check-20261223-cdde8c` (project ID `90668723`, default
+  branch `main`) with an initial commit.
+- **Discovery and clone:** `provider_repositories` found the private project on
+  page 1 with clone URL
+  `https://gitlab.com/skaring/gitty-live-check-20261223-cdde8c.git`.
+  `repository_clone` with the OAuth `accountId` cloned it successfully;
+  `.git/config` contained no token or Authorization header.
+- **Merge requests:** after a feature branch commit, push used the OAuth token
+  only through a temporary askpass environment variable. `provider_pull_requests`
+  returned an empty list and `provider_create_pull_request` created MR #1
+  (`Gitty live GitLab check MR`, source `gitty-live-gitlab`, target `main`,
+  state `opened`, URL
+  `https://gitlab.com/skaring/gitty-live-check-20261223-cdde8c/-/merge_requests/1`).
+  The GitLab API and a second Gitty list call both returned the MR. The
+  unrelated `README.md` bytes and local `main` commit were unchanged.
+- **Disconnect:** `provider_disconnect` removed the metadata entry, and the
+  keychain lookup for that OAuth account ID then failed.
+- **Cleanup:** MR #1 was closed (HTTP 200), the test branch was deleted (HTTP
+  204), and project deletion was accepted (HTTP 202) for both disposable
+  projects created during the probe. No test project is expected to remain.
+
+Not covered here: account-backed push fallback and the packaged desktop sign-in
+UI.
+
+### Azure DevOps live provider check: not completed, 2026-12-23
+
+A device-flow sign-in was started with the release CLI artifact, but the user
+reported that the work-account code did not work and chose not to sign in with
+the work Azure account. No Azure DevOps account, organization, project, clone
+or PR was tested. The existing Azure CLI token on the host was expired
+(`AADSTS50173`), and the stored `dev.azure.com` keychain credential returned
+HTTP 401 against the profile endpoint. Azure DevOps live provider acceptance
+remains open until a non-work or dedicated test account is available.

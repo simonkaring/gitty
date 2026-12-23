@@ -194,9 +194,11 @@ and Linux; Windows builds are read-only until console isolation, cleanup, and
 askpass are verified there. On macOS (2026-12-23), real prompt checks exercised
 an `osxkeychain` credential helper and the SSH passphrase prompt against a
 loopback `sshd`; terminal `pinentry-curses` cannot prompt in the isolated
-session, so signing needs a GUI pinentry or a cached agent passphrase. Still
-not exercised: Git Credential Manager, GUI pinentry prompts, non-macOS prompt
-checks, and an interactive manual session in a non-PTY-emulated terminal.
+session, so signing needs a GUI pinentry or a cached agent passphrase. GUI
+`pinentry-mac` signed a TUI commit, and bundled GCM 2.9.1 configured as the
+repository helper prompted once through its GUI and reused the stored
+credential. Still not exercised: non-macOS prompt checks, desktop automatic
+GCM fallback, and an interactive manual session in a non-PTY-emulated terminal.
 
 Run the local smoke test with `cargo build -p gitty-cli && python3 scripts/test-tui.py`.
 It uses a macOS or Linux pseudo-terminal and disposable repositories; it does

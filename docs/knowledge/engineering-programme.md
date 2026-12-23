@@ -343,8 +343,8 @@ benchmark from 20.3 s to 17.4/16.9 s with flat spawn latency.
 `.github/workflows/checks.yml` adds Linux frontend/headless checks and the TUI
 PTY smoke for pushes and pull requests, but has not been observed on GitHub
 Actions from this checkout.[^checks] Production packaged desktop,
-signing/notarization, live provider accounts, Git Credential Manager/GUI
-pinentry, non-loopback SSH and Linux/WSL remain open; see
+signing/notarization, live Azure DevOps accounts, non-loopback SSH and
+Linux/WSL remain open; see
 [host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
 
 Also on 2026-12-23, a local macOS packaged build (Apple Development signature,
@@ -353,8 +353,21 @@ repository; the `aarch64-apple-darwin` CLI artifact passed `doctor`,
 `capabilities`, special-path stage/commit and stdio checks. TUI prompt checks
 covered `osxkeychain` credential reuse, a loopback `sshd` passphrase prompt, and
 a visible terminal-pinentry signing failure with no state change; a cached
-agent passphrase signed a commit. See
-[artifact and prompt evidence](../agent-native-platform-verification.md#macos-packaged-desktop-cli-artifact-and-prompt-checks-2026-12-23).
+agent passphrase signed a commit. GUI `pinentry-mac` signed another TUI commit,
+and bundled GCM 2.9.1 configured as the repository helper prompted through its
+GUI and reused a stored credential. Live GitHub checks passed with both an
+existing token and browser OAuth against a disposable private repository:
+connect, repository discovery, account-scoped clone, PR list/create and
+disconnect. A live GitLab browser OAuth check passed after the app registration
+allowed the required scopes: private project discovery, clone, MR list/create
+and disconnect. GitLab test projects were deleted (HTTP 202); the GitHub test
+repository remains because the available tokens lack `delete_repo`. Azure
+DevOps live sign-in was not completed; the user declined the work-account sign
+in. See
+[artifact and prompt evidence](../agent-native-platform-verification.md#macos-packaged-desktop-cli-artifact-and-prompt-checks-2026-12-23),
+[GitHub token evidence](../agent-native-platform-verification.md#macos-live-github-provider-check-2026-12-23),
+[GitHub OAuth evidence](../agent-native-platform-verification.md#macos-live-github-browser-oauth-check-2026-12-23)
+and [GitLab OAuth evidence](../agent-native-platform-verification.md#macos-live-gitlab-browser-oauth-check-2026-12-23).
 
 ## Phase 3
 
@@ -440,8 +453,10 @@ includes the default repository shorthand that discovery accepted but PRs
 previously rejected. Offline PR checks cover list/create construction, fake
 auth headers and response limits across Azure DevOps, GitHub, GitLab and
 Bitbucket. Bitbucket remains token-only and outside account discovery.
-Live OAuth/PAT, keychain, permission and provider-side outcomes need
-authorized test accounts and disposable projects.
+Live GitHub (token and browser OAuth) and GitLab (browser OAuth) checks passed
+on 2026-12-23; live Azure DevOps OAuth/PAT, keychain permissions and
+provider-side outcomes still need an authorized test account and disposable
+project.
 
 The [Windows rehearsal](../agent-native-platform-verification.md#windows-test-signed-desktop-rehearsal-2026-12-17)
 passed with a private test CA. Both modified copies failed digest verification.

@@ -102,8 +102,16 @@ organization discovery failure still permits manual entry. Mocked UI tests cover
 selection-to-clone IPC, URL fallback, pagination/filtering, stale account responses,
 Azure project filtering and manual organization fallback. Rust tests cover provider
 response shapes, rejected URLs/cursors and a real Git loopback HTTP request proving
-header isolation to the selected repository. These do not verify live provider
-permissions, OAuth registrations, or Windows/WSL execution.[^browser][^ui-tests][^discovery]
+header isolation to the selected repository. Live macOS checks on 2026-12-23
+covered GitHub token and browser OAuth sign-in, repository discovery, account
+clone and PR list/create; GitLab browser OAuth needed the app registration to
+allow `api read_user write_repository` and passed discovery, account clone and
+MR list/create. Azure DevOps live permissions, packaged desktop sign-in and
+Windows/WSL execution remain open. See the
+[GitHub token](../agent-native-platform-verification.md#macos-live-github-provider-check-2026-12-23),
+[GitHub browser OAuth](../agent-native-platform-verification.md#macos-live-github-browser-oauth-check-2026-12-23)
+and [GitLab browser OAuth](../agent-native-platform-verification.md#macos-live-gitlab-browser-oauth-check-2026-12-23)
+evidence.[^browser][^ui-tests][^discovery]
 
 [^discovery]: Provider listing, URL validation, clone credentials and Rust tests.
 [^accounts]: Credential storage and refreshed token lookup.
