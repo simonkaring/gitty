@@ -124,3 +124,32 @@ it('lists the stash with pop and drop actions, confirming a drop once', async ()
     expect(onStash).toHaveBeenLastCalledWith({ kind: 'drop', oid: 'stash-oid' });
   } finally { await act(async () => { root.unmount(); }); }
 });
+
+it('opens ref and folder action menus from the actions button keyboard gesture', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const state: RepositoryState = {
+    session: { handle: 'test', location: { kind: 'native', path: '/repo' }, name: 'repo', root: '/repo', gitDir: '/repo/.git', commonDir: '/repo/.git', linkedWorktree: false, shallow: false, bare: false, head: 'tip', headRef: 'refs/heads/main' },
+    refs: [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'local', commitId: 'tip' },
+      { name: 'feat/a', fullName: 'refs/heads/feat/a', kind: 'local', commitId: 'tip' },
+    ], remotes: [], fingerprint: '',
+  };
+  const openMenu = vi.fn();
+  const openFolderMenu = vi.fn();
+  const host = document.createElement('div'); const root = createRoot(host);
+  const noop = () => {};
+  try {
+    await act(async () => { root.render(<NativeSidebar state={state} commits={[]} filters={null} busy={false} reveal={noop} switchBranch={noop} openMenu={openMenu} onAction={noop} folderOpen={{}} onFolderOpen={noop} openFolderMenu={openFolderMenu} />); });
+    const refActions = host.querySelector<HTMLButtonElement>('[aria-label="Actions for refs/heads/main"]')!;
+    for (const init of [{ key: 'F10', shiftKey: true }, { key: 'ContextMenu' }]) {
+      await act(async () => { refActions.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })); });
+    }
+    expect(openMenu).toHaveBeenCalledTimes(2);
+    expect(openMenu.mock.lastCall!.slice(0, 1)).toEqual([{ oid: 'tip', ref: 'refs/heads/main' }]);
+    const folderActions = host.querySelector<HTMLButtonElement>('[aria-label="Actions for folder feat/"]')!;
+    await act(async () => { folderActions.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })); });
+    expect(openFolderMenu).toHaveBeenCalledTimes(1);
+    expect(openFolderMenu.mock.lastCall![0]).toEqual({ kind: 'local', path: 'feat' });
+    expect(openFolderMenu.mock.lastCall![3]).toBe(folderActions);
+  } finally { await act(async () => { root.unmount(); }); }
+});

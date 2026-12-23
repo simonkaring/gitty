@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile as execFileCb } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -79,7 +79,7 @@ test('poisoned Git environment cannot redirect disposable fixture writes or inje
     await git(fixture, ['add', 'tracked.txt'], poisoned);
     await git(fixture, ['commit', '-m', 'fixture commit'], poisoned);
 
-    assert.equal(path.resolve(await git(fixture, ['rev-parse', '--show-toplevel'], poisoned)), fixture);
+    assert.equal(await realpath(path.resolve(await git(fixture, ['rev-parse', '--show-toplevel'], poisoned))), await realpath(fixture));
     assert.equal(await git(fixture, ['config', '--get', 'core.hooksPath'], poisoned).catch(() => ''), '');
     assert.equal(await git(decoy, ['rev-parse', 'HEAD']), decoyHead);
     assert.equal(await readFile(path.join(decoy, 'keep.txt'), 'utf8'), 'decoy stays unchanged\n');

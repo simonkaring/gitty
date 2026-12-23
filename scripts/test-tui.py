@@ -107,6 +107,8 @@ def main(root, auth):
 
     def resize(columns):
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        # Drop the old layout so the next expect waits for the resized redraw.
+        screen.clear()
 
     def pump_until(done, what):
         # Keep reading: a TUI blocks once the terminal stops draining its output.
