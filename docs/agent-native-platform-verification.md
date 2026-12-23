@@ -155,8 +155,8 @@ signed artifact, live SSH or provider-account run.
   against earlier macOS rows.
 
 Open on this platform: production packaged install/upgrade/signing/notarization,
-packaged-desktop keychain and file-picker prompts, live Azure DevOps provider
-accounts, non-loopback SSH hosts, and Linux/WSL runs.
+packaged-desktop sign-in UI, live Azure DevOps provider accounts, non-loopback
+SSH hosts, and Linux/WSL runs.
 
 ### macOS packaged desktop, CLI artifact and prompt checks, 2026-12-23
 
@@ -178,10 +178,10 @@ checks are recorded below.
   launched with a disposable repository path. The app opened that repository
   with its history row, commit detail and `readme.txt` visible; recents updated
   to the path and the app exited after an Apple Events quit. A macOS Documents
-  folder access prompt appeared and was not granted. Not exercised: install
-  into `/Applications`, uninstall, upgrade/rollback, native file/folder pickers,
-  packaged-desktop sign-in/keychain prompts, accessibility and notarized
-  distribution.
+  folder access prompt appeared and was not granted. Later prompt checks below
+  cover the native folder pickers and keychain access prompt. Still not
+  exercised: install into `/Applications`, uninstall, upgrade/rollback,
+  packaged-desktop sign-in UI, accessibility and notarized distribution.
 - **CLI release artifact:** `npm run package:cli -- --out-dir /tmp/gitty-cli-artifact`
   built an `aarch64-apple-darwin` `gitty-cli` (SHA-256
   `ee4a5e0bf020f8af4bd45128aed332d40b3c490991136ca124e5b2dc673c1be0`;
@@ -226,8 +226,59 @@ checks are recorded below.
     After entering the fixture username and password, the fetch completed and
     updated the remote-tracking ref; a second fetch after a new remote commit
     reused the stored credential with no prompt. This tests the bundled GCM
-    executable in the release TUI with an explicitly configured helper; the
-    desktop app's automatic fallback injection was not exercised.
+    executable in the release TUI with an explicitly configured helper. The
+    packaged desktop app's automatic fallback injection is covered in the next
+    section.
+
+### macOS packaged desktop keychain, folder-picker and GCM fallback checks, 2026-12-23
+
+Apple M1 Pro, macOS 27.2.1 (arm64), using an isolated copy of the packaged app
+bundle built for the check above (same Apple Development signature). The copy
+used a new bundle identifier and executable name (`app.gitty.desktop.probe`,
+`gitty-probe`), an ad-hoc signature and a temporary `HOME`; this kept the user's
+tabs, WebKit storage, account metadata and real keychain accounts untouched.
+This is not an installed `/Applications` or notarized package.
+
+- **Folder pickers:** from a fresh profile, the Welcome screen's `Open folder…`
+  button opened the native macOS folder dialog titled `Open Git repository`.
+  Cmd+Shift+G navigation and confirmation opened a disposable repository and
+  recorded its canonical path in recents. On the Clone screen, `Choose…` opened
+  the native dialog titled `Choose clone destination folder`; selecting a temp
+  folder updated the displayed destination. The fixture paths were under
+  `/tmp`, so no Documents-folder access prompt appeared.
+- **Keychain access prompt:** a disposable `github` account metadata entry in
+  the temporary profile pointed at a matching disposable generic-password item
+  under `app.gitty.desktop.provider`, created with a dummy token and an ACL that
+  trusted only `/usr/bin/true`. The temporary profile symlinked
+  `Library/Keychains` to the real login keychain so keychain lookup could work.
+  Opening Clone selected that account and made the app read the item; macOS
+  displayed the native Security Agent prompt: `Gitty Probe wants to use your
+  confidential information stored in "app.gitty.desktop.provider" in your
+  keychain.` Choosing Deny dismissed the prompt; the app showed `Stored
+  credential is missing; reconnect this account` and stayed responsive. The
+  disposable item was deleted afterwards and the two pre-existing keychain items
+  remained. Allowing access (which requires the login keychain password) and the
+  packaged desktop sign-in UI were not exercised.
+- **Desktop automatic GCM fallback:** a loopback HTTPS smart-HTTP fixture used a
+  self-signed certificate and `http.sslVerify=false`; the repo had a local
+  non-GCM no-op credential helper, and the app ran with isolated Git config
+  (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`) and
+  `GCM_CREDENTIAL_STORE=plaintext` in the temporary environment so the host
+  system `osxkeychain` helper was not involved. An explicit Fetch issued from
+  the app started the bundled resource
+  `Contents/Resources/gcm/git-credential-manager`. The GCM GUI showed `Enter
+  your credentials for https://127.0.0.1:<port>/`; entering the fixture
+  username and password completed the fetch and updated
+  `refs/remotes/origin/main` to the remote tip. GCM wrote its credential store
+  under the temporary `HOME`, and no login keychain item was added. After a new
+  remote commit, a second Fetch completed with no credential entry and no GCM
+  dialog, using the stored credential. The app's automatic fallback injection
+  was tested on this fixture; a real provider host and the host's normal
+  `osxkeychain` helper were not exercised. No repository config or real
+  keychain item was changed by the fixture.
+
+Not covered here: packaged desktop sign-in UI, allowing a keychain prompt,
+installed/notarized distribution, and automatic GCM fallback on a real provider.
 
 ### macOS live GitHub provider check, 2026-12-23
 

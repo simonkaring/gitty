@@ -342,9 +342,9 @@ race. The TUI terminal worker also switched to direct `posix_spawn` with
 benchmark from 20.3 s to 17.4/16.9 s with flat spawn latency.
 `.github/workflows/checks.yml` adds Linux frontend/headless checks and the TUI
 PTY smoke for pushes and pull requests, but has not been observed on GitHub
-Actions from this checkout.[^checks] Production packaged desktop,
-signing/notarization, live Azure DevOps accounts, non-loopback SSH and
-Linux/WSL remain open; see
+Actions from this checkout.[^checks] Production packaged desktop acceptance,
+signing/notarization, packaged desktop sign-in UI, live Azure DevOps accounts,
+non-loopback SSH and Linux/WSL remain open; see
 [host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
 
 Also on 2026-12-23, a local macOS packaged build (Apple Development signature,
@@ -368,6 +368,15 @@ in. See
 [GitHub token evidence](../agent-native-platform-verification.md#macos-live-github-provider-check-2026-12-23),
 [GitHub OAuth evidence](../agent-native-platform-verification.md#macos-live-github-browser-oauth-check-2026-12-23)
 and [GitLab OAuth evidence](../agent-native-platform-verification.md#macos-live-gitlab-browser-oauth-check-2026-12-23).
+
+Packaged-desktop prompt checks on that host also passed for the native open and
+clone-destination folder pickers, a disposable keychain access prompt (Deny
+handled with a visible error), and automatic bundled GCM fallback for an app
+Fetch against a loopback HTTPS fixture (prompt once, then reuse). These used an
+isolated ad-hoc copy of the built bundle with a temporary `HOME`; real provider
+hosts, allowing a keychain prompt and the packaged desktop sign-in UI remain
+open. See
+[packaged prompt evidence](../agent-native-platform-verification.md#macos-packaged-desktop-keychain-folder-picker-and-gcm-fallback-checks-2026-12-23).
 
 ## Phase 3
 

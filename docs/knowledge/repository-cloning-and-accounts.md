@@ -106,8 +106,11 @@ header isolation to the selected repository. Live macOS checks on 2026-12-23
 covered GitHub token and browser OAuth sign-in, repository discovery, account
 clone and PR list/create; GitLab browser OAuth needed the app registration to
 allow `api read_user write_repository` and passed discovery, account clone and
-MR list/create. Azure DevOps live permissions, packaged desktop sign-in and
-Windows/WSL execution remain open. See the
+MR list/create. Azure DevOps live permissions, packaged desktop sign-in UI and
+Windows/WSL execution remain open. The macOS packaged keychain access prompt
+(Deny path) and desktop automatic GCM fallback are recorded in [packaged prompt
+evidence](../agent-native-platform-verification.md#macos-packaged-desktop-keychain-folder-picker-and-gcm-fallback-checks-2026-12-23).
+See the
 [GitHub token](../agent-native-platform-verification.md#macos-live-github-provider-check-2026-12-23),
 [GitHub browser OAuth](../agent-native-platform-verification.md#macos-live-github-browser-oauth-check-2026-12-23)
 and [GitLab browser OAuth](../agent-native-platform-verification.md#macos-live-gitlab-browser-oauth-check-2026-12-23)

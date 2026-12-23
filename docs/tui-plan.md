@@ -197,8 +197,10 @@ loopback `sshd`; terminal `pinentry-curses` cannot prompt in the isolated
 session, so signing needs a GUI pinentry or a cached agent passphrase. GUI
 `pinentry-mac` signed a TUI commit, and bundled GCM 2.9.1 configured as the
 repository helper prompted once through its GUI and reused the stored
-credential. Still not exercised: non-macOS prompt checks, desktop automatic
-GCM fallback, and an interactive manual session in a non-PTY-emulated terminal.
+credential. The packaged desktop app's automatic GCM fallback was also checked
+on macOS against a loopback HTTPS fixture (prompt once, then reuse). Still not
+exercised: non-macOS prompt checks and an interactive manual session in a
+non-PTY-emulated terminal.
 
 Run the local smoke test with `cargo build -p gitty-cli && python3 scripts/test-tui.py`.
 It uses a macOS or Linux pseudo-terminal and disposable repositories; it does
