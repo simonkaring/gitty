@@ -47,6 +47,9 @@ repository dispatch, so desktop demo mode keeps working controls. Linux edge/cor
 handles invoke native resize dragging; Tauri's deep drag region handles moving and
 double-click maximization without capturing interactive header elements.
 Wayland/X11 GUI behavior requires separate runtime verification.[^windows][^linux-window][^workspace][^controls]
+When no system-wide entry exists, Linux also writes a user `.desktop` file and
+icon; the FreeDesktop `Exec` rule quotes the executable path so spaces and `%`
+stay part of the path.[^linux-window]
 
 Rust owns repository Git and filesystem work. Native Git uses explicit arguments
 with `git -C`; WSL locations use `wsl.exe --distribution … --exec env … git -C …`
@@ -80,15 +83,22 @@ only still-blocked readers are detached (escaped descendants may retain pipes).
 Normal completion joins readers; Windows job handling is unchanged.[^process][^contract]
 
 Only native sessions get a filesystem watcher (`notify`: FSEvents, inotify,
-ReadDirectoryChangesW). WSL and SSH report it unsupported and keep polling; a
-WSL path seen through `\\wsl$` would need Windows-side notification of a Linux
+ReadDirectoryChangesW). Linux inotify watches one directory at a time, so the
+work tree uses non-recursive watches: Git metadata is watched recursively and
+working-tree directories are watched individually, with Git-ignored subtrees
+such as `node_modules` or `target` pruned before descending and newly created or
+moved directories added after the same ignore check. Other platforms keep
+recursive watching. WSL and SSH report the watcher unsupported and keep polling;
+a WSL path seen through `\\wsl$` would need Windows-side notification of a Linux
 filesystem, which is not attempted. Watcher setup failure (such as Linux inotify
-limits) also falls back to polling. Only the macOS FSEvents path has been
-exercised by the real-repository tests; inotify and Windows behavior are
-implemented but unverified at runtime.[^watcher]
+limits) also falls back to polling. Only the macOS FSEvents runtime path has been
+exercised by real-repository tests; the Linux directory filter has a
+real-repository unit test, while inotify runtime and Windows behavior remain
+unverified at runtime.[^watcher]
 
 WSL is a separate execution environment, not a Windows path alias. Distribution
-browsing and operation detection require Linux tools; conflict filesystem access
+browsing and operation detection require Linux tools; a typed path or changed
+distribution discards a pending WSL folder listing; conflict filesystem access
 uses a fixed Python 3 helper with pinned directory descriptors, shared with SSH
 sessions. Native conflict access uses capability-rooted handles. Ignore/open/reveal
 and interactive rebase editing have explicit WSL limitations — and are refused
@@ -169,7 +179,7 @@ The [backend contract](../../src-tauri/BACKEND.md#read-semantics) and
 [^wsl-tests]: Real Ubuntu temporary-repository scan, snapshot and mutation checks.
 [^contract]: Filesystem, editor, and process-lifecycle platform limits.
 [^development]: User-facing platform prerequisites.
-[^watcher]: `Watchers::start` location gate and `unavailable` fallback.
+[^watcher]: `Watchers::start` location gate, `unavailable` fallback, and Linux `watchable_directories` filtering.
 [^windows]: Window decoration setup and layout IPC.
 [^linux-window]: GTK button layout observation and Linux icons.
 [^workspace]: Platform-gated header controls and layout subscription.

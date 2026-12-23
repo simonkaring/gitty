@@ -1065,7 +1065,7 @@ impl Repository {
         &self,
         endpoint: &str,
         push: &[String],
-        (mut args, env): NetworkArgs,
+        (mut args, mut env): NetworkArgs,
     ) -> Result<Output> {
         let remote = push
             .windows(2)
@@ -1080,8 +1080,12 @@ impl Repository {
             ));
         }
         args.extend_from_slice(push);
+        let dry_run = push.iter().any(|arg| arg == "--dry-run");
+        if dry_run {
+            english_diagnostics(&mut env);
+        }
         let mut output = self.write(&args, &env, &[], 0)?;
-        if push.iter().any(|arg| arg == "--dry-run") {
+        if dry_run {
             return Ok(output);
         }
         let report = std::str::from_utf8(&output.stdout).unwrap_or_default();
@@ -1228,6 +1232,13 @@ impl Repository {
             failures,
         ))
     }
+}
+
+/// Dry-run probes classify Git's stderr in English; force the C locale so a
+/// translated message cannot hide a sign-in failure.
+fn english_diagnostics(env: &mut Vec<(String, String)>) {
+    env.retain(|(key, _)| key != "LC_ALL");
+    env.push(("LC_ALL".into(), "C".into()));
 }
 
 /// Why the provider refused an account's dry run, from Git's (never shown) stderr.
@@ -1643,6 +1654,22 @@ mod tests {
         assert!(env
             .iter()
             .any(|(key, value)| key == "GCM_INTERACTIVE" && value == "false"));
+    }
+
+    #[test]
+    fn dry_run_probes_force_english_git_diagnostics() {
+        let mut env = vec![
+            ("LC_ALL".into(), "de_DE.UTF-8".into()),
+            ("PATH".into(), "/bin".into()),
+        ];
+        english_diagnostics(&mut env);
+        assert!(env
+            .iter()
+            .any(|(key, value)| key == "LC_ALL" && value == "C"));
+        assert_eq!(env.iter().filter(|(key, _)| key == "LC_ALL").count(), 1);
+        assert!(env
+            .iter()
+            .any(|(key, value)| key == "PATH" && value == "/bin"));
     }
 
     #[test]

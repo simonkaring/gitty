@@ -4,7 +4,7 @@ use crate::{
     clone_dto::CloneRequest,
     dto::{Error, RepositoryLocation, Result},
     provider_accounts::{AccountStore, Provider, ProviderAccount},
-    provider_pr::{authorized, client, response_json},
+    provider_pr::{authorized, client, next_page_header, response_json},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -277,18 +277,10 @@ fn parse_page(
         result.as_array().ok_or_else(invalid)?
     };
     let has_next = match provider {
-        Provider::Github => headers
-            .get_all("link")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .any(|v| v.split(',').any(|part| part.contains("rel=\"next\""))),
-        Provider::Gitlab => headers
-            .get("x-next-page")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| !v.is_empty()),
         // Azure's repository-list endpoint is unpaged (bounded response capture).
         Provider::AzureDevops => false,
         Provider::Bitbucket => unreachable!(),
+        _ => next_page_header(provider, headers).unwrap_or(false),
     };
     Ok(RepositoryPage {
         repositories: items

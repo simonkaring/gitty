@@ -352,7 +352,10 @@ fn read_json(mut reader: impl Read) -> Result<Value> {
 
 /// Whether response headers advertise another page: GitHub's `Link: rel="next"` or
 /// GitLab's non-empty `x-next-page`. `None` for providers that signal it in the body.
-fn next_page_header(provider: Provider, headers: &reqwest::header::HeaderMap) -> Option<bool> {
+pub(crate) fn next_page_header(
+    provider: Provider,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<bool> {
     let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     match provider {
         Provider::Github => Some(

@@ -74,16 +74,44 @@ export function acceptBlock(text: string, block: ConflictBlock, choice: 'current
   return text.slice(0, block.start) + (choice === 'both' ? block.current + block.incoming : block[choice]) + text.slice(block.end);
 }
 
-/** Textareas normalize CRLF. Splice only the edited interval into the original
- * buffer, retaining untouched mixed line endings and final-newline state. */
+/** Textareas normalize CR and CRLF. Splice only the edited interval into the
+ * original buffer, retaining untouched mixed line endings and final-newline
+ * state. Original line breaks stay atomic so an edit cannot merge a lone CR
+ * with an LF into one CRLF line break. */
 export function editConflictText(original: string, edited: string): string {
-  const normalized = original.replace(/\r\n?/g, '\n');
+  const pieces = original.split(/(\r\n|\r|\n)/).filter(Boolean);
+  let normalized = '';
+  const starts = [0];
+  for (const piece of pieces) {
+    normalized += piece === '\r\n' || piece === '\r' ? '\n' : piece;
+    starts.push(normalized.length);
+  }
   if (normalized === edited) return original;
   let start = 0, end = normalized.length, newEnd = edited.length;
   while (start < end && start < newEnd && normalized[start] === edited[start]) start++;
   while (end > start && newEnd > start && normalized[end - 1] === edited[newEnd - 1]) { end--; newEnd--; }
-  const offsets = [0];
-  for (let i = 0; i < original.length; i++) { if (original[i] === '\r' && original[i + 1] === '\n') i++; offsets.push(i + 1); }
   const newline = original.match(/\r\n|\r|\n/)?.[0] ?? '\n';
-  return original.slice(0, offsets[start]) + edited.slice(start, newEnd).replace(/\n/g, newline) + original.slice(offsets[end]);
+  const locate = (offset: number): [number, number] => {
+    for (let i = 0; i < pieces.length; i++) {
+      if (offset < starts[i + 1]) return [i, offset - starts[i]];
+    }
+    return [pieces.length, 0];
+  };
+  const [startIndex, startOffset] = locate(start);
+  const [endIndex, endOffset] = locate(end);
+  const tokens = pieces.slice(0, startIndex);
+  if (startOffset) tokens.push(pieces[startIndex].slice(0, startOffset));
+  for (const part of edited.slice(start, newEnd).split(/(\n)/)) {
+    if (part) tokens.push(part === '\n' ? newline : part);
+  }
+  if (endIndex < pieces.length) {
+    const rest = pieces[endIndex].slice(endOffset);
+    if (rest) tokens.push(rest);
+    tokens.push(...pieces.slice(endIndex + 1));
+  }
+  // A lone CR followed by a lone LF normalizes as one CRLF break, not two.
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if (tokens[i] === '\r' && tokens[i + 1] === '\n') tokens[i + 1] = '\r';
+  }
+  return tokens.join('');
 }

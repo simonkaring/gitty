@@ -62,6 +62,7 @@ export function StartPage({ onOpen, onClone, cloneBusy, cloneParent }: {
   // folder listing's busy flag (or the other way round). WSL browsing and the
   // folder pickers keep their own shared counter.
   const request = useRef(0);
+  const wslBrowseRequest = useRef(0);
   const sshProbeRequest = useRef(0);
   const sshBrowseRequest = useRef(0);
   const selectRepository = useCallback((repository: ProviderRepository | null, accountId?: string) => {
@@ -70,7 +71,7 @@ export function StartPage({ onOpen, onClone, cloneBusy, cloneParent }: {
   useEffect(() => {
     let live = true;
     native<RepositoryLocation[]>('repository_recent').then(v => { if (live) setRecent(Array.isArray(v) ? v : []); }).catch(e => { if (live) { setRecent([]); setError(errorMessage(e)); } });
-    return () => { live = false; request.current++; sshProbeRequest.current++; sshBrowseRequest.current++; };
+    return () => { live = false; request.current++; wslBrowseRequest.current++; sshProbeRequest.current++; sshBrowseRequest.current++; };
   }, []);
   useEffect(() => {
     if (document.documentElement.dataset.platform !== 'windows') return;
@@ -85,10 +86,18 @@ export function StartPage({ onOpen, onClone, cloneBusy, cloneParent }: {
   }, [wslRetry]);
   function show(next: View) { setView(next); setError(''); }
   async function browse(next = path) {
-    const token = ++request.current; setBusy(true); setError('');
-    try { const result = await native<DirectoryEntry[]>('wsl_directories', { distribution, path: next }); if (request.current === token) { setEntries(result); setPath(next); } }
-    catch (e) { if (request.current === token) setError(errorMessage(e)); }
-    finally { if (request.current === token) setBusy(false); }
+    const token = ++wslBrowseRequest.current; setBusy(true); setError('');
+    try { const result = await native<DirectoryEntry[]>('wsl_directories', { distribution, path: next }); if (wslBrowseRequest.current === token) { setEntries(result); setPath(next); } }
+    catch (e) { if (wslBrowseRequest.current === token) setError(errorMessage(e)); }
+    finally { if (wslBrowseRequest.current === token) setBusy(false); }
+  }
+  /** A typed path makes a pending listing obsolete: its folder would replace what
+   * the user just entered. */
+  function setWslPathValue(value: string) {
+    setPath(value);
+    wslBrowseRequest.current++;
+    setBusy(false);
+    setEntries([]);
   }
   async function pick(command: 'repository_pick' | 'repository_pick_clone_parent') {
     const token = ++request.current; setError('');
@@ -264,10 +273,10 @@ export function StartPage({ onOpen, onClone, cloneBusy, cloneParent }: {
           </div>}
           {view === 'wsl' && <div className="start-form">
             {wslError && <p className="alert" role="alert">WSL distributions could not be loaded: {wslError} <button type="button" className="text-button" onClick={() => setWslRetry(value => value + 1)}>Retry</button></p>}
-            <label className="field">Distribution<select value={distribution} onChange={e => { request.current++; setDistribution(e.target.value); setEntries([]); setPath('/'); setBusy(false); }}>{distributions.map(item => <option key={item.name}>{item.name}</option>)}</select></label>
+            <label className="field">Distribution<select value={distribution} onChange={e => { wslBrowseRequest.current++; setDistribution(e.target.value); setEntries([]); setPath('/'); setBusy(false); }}>{distributions.map(item => <option key={item.name}>{item.name}</option>)}</select></label>
             <form className="field" onSubmit={e => { e.preventDefault(); void browse(); }}>
               <label htmlFor="start-wsl-path">Linux path</label>
-              <div className="field-row"><input id="start-wsl-path" className="mono" value={path} onChange={e => setPath(e.target.value)} /><button className="secondary-button" disabled={busy || !distribution}>{busy ? 'Loading…' : 'Browse'}</button></div>
+              <div className="field-row"><input id="start-wsl-path" className="mono" value={path} onChange={e => setWslPathValue(e.target.value)} /><button className="secondary-button" disabled={busy || !distribution}>{busy ? 'Loading…' : 'Browse'}</button></div>
             </form>
             {alert}
             <ul className="start-list" aria-label="Folders">

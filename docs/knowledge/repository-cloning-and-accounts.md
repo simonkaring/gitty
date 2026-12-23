@@ -81,8 +81,9 @@ the account used; when none works, the result lists a classified reason per
 account. Fetch and pull never use accounts. Commit profiles stay independent of
 accounts: an off-by-default setting only lets the profile editor fill in a
 connected GitHub account's no-reply identity. Unit tests cover URL
-matching, account ordering and the sign-in-failure classification; no test
-exercises a live provider push.[^push][^discovery][^contract]
+matching, account ordering and the sign-in-failure classification; dry-run
+probes force `LC_ALL=C` so Git's English diagnostics classify the same under
+other locales. No test exercises a live provider push.[^push][^discovery][^contract]
 
 Account-based clones require native destinations and canonical cloud HTTPS URLs;
 WSL, SSH, Bitbucket and self-hosted accounts use neither this browser nor its token

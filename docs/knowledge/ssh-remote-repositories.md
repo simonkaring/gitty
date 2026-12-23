@@ -108,7 +108,7 @@ against a real host recorded as platform-scoped evidence.[^ssh-tests][^welcome-t
 [^ssh]: Connection probe and failure classification.
 [^frontend]: Location identity, display destination, form validation mirror.
 [^welcome]: Connect form, test action, and refused-capability copy.
-[^welcome-tests]: Mocked-IPC UI tests for the connect form and recents.
+[^welcome-tests]: Mocked-IPC UI tests for the connect form, WSL browse, and recents.
 [^ssh-tests]: Shell-double integration coverage and its limits.
 [^contract]: The authoritative IPC and transport contract.
 [^features]: User-facing prerequisites and the manual-verification note.

@@ -288,6 +288,13 @@ Unknown or closed handles fail with `invalidHandle`.
 - **Scope.** The working tree recursively (not for bare repositories), plus the
   Git directory and the common directory when they are outside it, so a linked
   worktree also sees shared refs, `packed-refs` and other worktrees' metadata.
+- **Linux watch limits.** Inotify installs one watch per directory, so on Linux
+  the working tree is registered as non-recursive watches for the root and each
+  non-ignored descendant directory; `git check-ignore` decides which
+  directories are pruned (for example `node_modules` or `target`), and newly
+  created or moved working directories are added after the same check. Other
+  platforms keep recursive watches.
+
 - **Event.** `repository_changed` with payload `{handle}`. It means "something
   Gitty shows may have changed"; the frontend re-reads through the normal
   snapshot path, so all coherence checks still apply. Delivery is best-effort.
@@ -1109,7 +1116,8 @@ exactly-full final page is reported truncated); Bitbucket when the envelope has 
   `Connected account <name> (<Provider>) couldn't push here: <reason>.` line
   per tried account. The reason is classified from the dry run's stderr
   (organization app restrictions, SSO authorization, expired sign-in, no write
-  access, unreachable); the raw stderr is never shown. Origin branch deletion
+  access, unreachable); the raw stderr is never shown. Dry-run probes force
+  `LC_ALL=C` so these English diagnostics do not depend on the user's locale. Origin branch deletion
   uses the same fallback but does not report these notes. Fetch and pull never use accounts; WSL, SSH and
   TUI/stdio pushes never do either.
   `provider_github_commit_profiles` resolves and caches GitHub no-reply addresses

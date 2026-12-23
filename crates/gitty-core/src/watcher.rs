@@ -76,7 +76,7 @@ type Emit = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct Session {
     // Dropping the watcher drops the event sender, which ends the worker.
-    _watcher: RecommendedWatcher,
+    _watcher: Arc<Mutex<RecommendedWatcher>>,
     stop: Arc<AtomicBool>,
 }
 impl Drop for Session {
@@ -171,7 +171,26 @@ impl Watchers {
         let stop = Arc::new(AtomicBool::new(false));
         let classify = roots.clone();
         let full = overflow.clone();
-        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+        // Linux inotify watches one directory at a time, so the work tree is
+        // watched without ignored directories; other backends watch recursively.
+        let selective = cfg!(target_os = "linux");
+        let (watch_tx, watch_rx) = mpsc::channel::<PathBuf>();
+        let watch_tx = selective.then_some(watch_tx);
+        let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            if let Some(sender) = &watch_tx {
+                if let Ok(event) = &event {
+                    if matches!(
+                        event.kind,
+                        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+                    ) {
+                        for path in &event.paths {
+                            if path.is_dir() {
+                                let _ = sender.send(path.clone());
+                            }
+                        }
+                    }
+                }
+            }
             let changes = classify.event(event);
             for change in changes {
                 if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(change) {
@@ -180,10 +199,48 @@ impl Watchers {
             }
         })
         .map_err(unavailable)?;
-        for path in roots.watch_paths() {
-            watcher
-                .watch(&path, RecursiveMode::Recursive)
-                .map_err(unavailable)?;
+        let watcher = Arc::new(Mutex::new(watcher));
+        let mut work_watched: HashSet<PathBuf> = HashSet::new();
+        if selective {
+            let mut guard = watcher.lock().unwrap_or_else(|e| e.into_inner());
+            for path in roots.git_dirs.clone() {
+                guard
+                    .watch(&path, RecursiveMode::Recursive)
+                    .map_err(unavailable)?;
+            }
+            if let Some(root) = &roots.work_root {
+                for path in watchable_directories(&location, &roots, root) {
+                    guard
+                        .watch(&path, RecursiveMode::NonRecursive)
+                        .map_err(unavailable)?;
+                    work_watched.insert(path);
+                }
+            }
+            drop(guard);
+            let manager_watcher = watcher.clone();
+            let manager_stop = stop.clone();
+            let manager_location = location.clone();
+            let manager_roots = roots.clone();
+            thread::Builder::new()
+                .name("gitty-watch-dirs".into())
+                .spawn(move || {
+                    watch_new_directories(
+                        watch_rx,
+                        manager_watcher,
+                        manager_stop,
+                        &manager_location,
+                        &manager_roots,
+                        work_watched,
+                    )
+                })
+                .map_err(|e| Error::new("watcherUnavailable", e.to_string()))?;
+        } else {
+            let mut guard = watcher.lock().unwrap_or_else(|e| e.into_inner());
+            for path in roots.watch_paths() {
+                guard
+                    .watch(&path, RecursiveMode::Recursive)
+                    .map_err(unavailable)?;
+            }
         }
         let emit = self.emit.clone();
         let handle = handle.to_string();
@@ -215,6 +272,10 @@ struct Roots {
     /// The working tree, absent for bare repositories.
     work: Vec<PathBuf>,
     watch: Vec<PathBuf>,
+    /// Working-tree root and Git metadata watch targets without aliases.
+    work_root: Option<PathBuf>,
+    /// Git directories watched recursively on Linux, nested ones collapsed.
+    git_dirs: Vec<PathBuf>,
 }
 
 fn aliases(path: &str) -> Vec<PathBuf> {
@@ -287,7 +348,24 @@ impl Roots {
                 watch.push(path);
             }
         }
-        Self { git, work, watch }
+        let mut git_dirs: Vec<PathBuf> = Vec::new();
+        for path in [
+            PathBuf::from(&session.git_dir),
+            PathBuf::from(&session.common_dir),
+        ] {
+            if !git_dirs.iter().any(|w| path.starts_with(w)) {
+                git_dirs.retain(|w| !w.starts_with(&path));
+                git_dirs.push(path);
+            }
+        }
+        let work_root = (!session.bare).then(|| PathBuf::from(&session.root));
+        Self {
+            git,
+            work,
+            watch,
+            work_root,
+            git_dirs,
+        }
     }
 
     fn watch_paths(&self) -> Vec<PathBuf> {
@@ -391,6 +469,118 @@ impl Roots {
             }
         }
         Some(Change::Refresh)
+    }
+}
+
+/// Direct child directories, without following symbolic links or entering
+/// `.git` trees (Git metadata is watched separately).
+fn child_directories(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| entry.file_name() != ".git")
+        .map(|entry| dir.join(entry.file_name()))
+        .collect()
+}
+
+/// Directories to watch under `root` on Linux, where inotify uses one watch
+/// per directory: `root` and every descendant Git does not ignore. Ignored
+/// subtrees such as `node_modules` or `target` are pruned before descending.
+/// Names that are not valid UTF-8 cannot be matched against ignore rules, so
+/// they stay watched.
+fn watchable_directories(
+    location: &RepositoryLocation,
+    roots: &Roots,
+    root: &Path,
+) -> Vec<PathBuf> {
+    let mut watched = vec![root.to_path_buf()];
+    let mut level: Vec<(PathBuf, Option<String>)> = child_directories(root)
+        .into_iter()
+        .map(|path| {
+            let rel = match roots.path(&path) {
+                Some(Change::Working(rel)) => Some(rel),
+                _ => None,
+            };
+            (path, rel)
+        })
+        .collect();
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        let mut keep = Vec::new();
+        let mut named = Vec::new();
+        for (path, rel) in level {
+            match rel {
+                Some(rel) => named.push((path, rel)),
+                None => keep.push(path),
+            }
+        }
+        for chunk in named.chunks(MAX_PATHS) {
+            let set: HashSet<String> = chunk.iter().map(|(_, rel)| rel.clone()).collect();
+            let ignored = ignored(location, &set).unwrap_or_default();
+            for (path, rel) in chunk {
+                if !ignored.contains(rel) {
+                    keep.push(path.clone());
+                }
+            }
+        }
+        for path in keep {
+            watched.push(path.clone());
+            for child in child_directories(&path) {
+                let rel = match roots.path(&child) {
+                    Some(Change::Working(rel)) => Some(rel),
+                    _ => None,
+                };
+                next.push((child, rel));
+            }
+        }
+        level = next;
+    }
+    watched
+}
+
+/// Adds watches for working directories created or moved into the tree after
+/// startup. The parent's watch reports the new directory; ignored directories
+/// are skipped, and an unignored directory's existing descendants are filtered
+/// the same way as at startup.
+fn watch_new_directories(
+    rx: mpsc::Receiver<PathBuf>,
+    watcher: Arc<Mutex<RecommendedWatcher>>,
+    stop: Arc<AtomicBool>,
+    location: &RepositoryLocation,
+    roots: &Roots,
+    mut watched: HashSet<PathBuf>,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        let path = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(path) => path,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        if watched.contains(&path) || !roots.work.iter().any(|root| path.starts_with(root)) {
+            continue;
+        }
+        let rel = match roots.path(&path) {
+            Some(Change::Working(rel)) => rel,
+            _ => continue,
+        };
+        let ignored = ignored(location, &HashSet::from([rel.clone()]))
+            .map(|ignored| ignored.contains(&rel))
+            .unwrap_or(false);
+        if ignored {
+            continue;
+        }
+        for dir in watchable_directories(location, roots, &path) {
+            if watched.contains(&dir) {
+                continue;
+            }
+            let mut guard = watcher.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.watch(&dir, RecursiveMode::NonRecursive).is_ok() {
+                watched.insert(dir);
+            }
+        }
     }
 }
 
@@ -909,6 +1099,47 @@ mod tests {
             strip_path_prefix(event, root).unwrap(),
             PathBuf::from("info")
         );
+    }
+
+    #[test]
+    fn linux_watch_directories_skip_git_and_ignored_trees() {
+        let d = repository();
+        std::fs::create_dir_all(d.path().join("src/deep")).unwrap();
+        std::fs::create_dir_all(d.path().join("build/out")).unwrap();
+        let root = d.path().to_path_buf();
+        let location = RepositoryLocation::Native {
+            path: root.to_string_lossy().into_owned(),
+        };
+        let session = RepositorySession {
+            handle: "h".into(),
+            location: location.clone(),
+            name: "repo".into(),
+            root: root.to_string_lossy().into_owned(),
+            git_dir: root.join(".git").to_string_lossy().into_owned(),
+            common_dir: root.join(".git").to_string_lossy().into_owned(),
+            linked_worktree: false,
+            shallow: false,
+            bare: false,
+            head: None,
+            head_ref: None,
+        };
+        let roots = Roots::new(&session);
+        let dirs = watchable_directories(&location, &roots, &root);
+        let names: Vec<String> = dirs
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(names.iter().any(|name| name.is_empty()), "root is watched");
+        assert!(names.iter().any(|name| name == "src/deep"));
+        assert!(!names.iter().any(|name| name.contains(".git")));
+        assert!(!names
+            .iter()
+            .any(|name| name == "build" || name.starts_with("build/")));
     }
 
     #[test]

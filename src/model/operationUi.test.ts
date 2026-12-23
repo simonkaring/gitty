@@ -66,4 +66,10 @@ describe('full-content conflict editing', () => {
     expect(editConflictText(original, 'first\nsecond\nthird\n')).toBe(`${original}\r\n`);
     expect(editConflictText('a\r\nb\r\n', 'a\nb')).toBe('a\r\nb');
   });
+  it('keeps CR-only endings and does not merge a lone CR with an LF', () => {
+    expect(editConflictText('a\rb\rc', 'a\nB\nc')).toBe('a\rB\rc');
+    const mixed = editConflictText('a\rb\nc', 'a\n\nc');
+    expect(mixed).toBe('a\r\rc');
+    expect(mixed.replace(/\r\n?/g, '\n')).toBe('a\n\nc');
+  });
 });

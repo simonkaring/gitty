@@ -29,6 +29,24 @@ pub fn configure_button_layout(app: &tauri::AppHandle) {
     }
 }
 
+/// Quotes one `Exec` argument per the FreeDesktop Desktop Entry spec: wrap in
+/// double quotes, escape quoting characters, then apply the string escape rule.
+fn desktop_exec_arg(path: &std::path::Path) -> String {
+    let mut quoted = String::from("\"");
+    for ch in path.to_string_lossy().chars() {
+        match ch {
+            '"' | '`' | '$' | '\\' => {
+                quoted.push('\\');
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
+        }
+    }
+    quoted.push('"');
+    quoted.replace('\\', "\\\\")
+}
+
 /// Ensures that a FreeDesktop `.desktop` file and hicolor icon exist in the given
 /// user data directory (typically `~/.local/share`) if not already installed system-wide.
 /// On Wayland (GNOME Shell, Mutter, KDE Plasma), compositors display taskbar/dock icons
@@ -66,7 +84,7 @@ pub fn ensure_desktop_entry_in(
          StartupWMClass=gitty\n\
          Terminal=false\n\
          Categories=Development;RevisionControl;\n",
-        exe_path.display()
+        desktop_exec_arg(exe_path)
     );
     if std::fs::read_to_string(&desktop_path).ok().as_deref() != Some(&desktop_content) {
         std::fs::write(desktop_path, desktop_content)?;
@@ -133,7 +151,7 @@ mod tests {
         assert!(icon_file.exists());
 
         let content = std::fs::read_to_string(&desktop_file).unwrap();
-        assert!(content.contains("Exec=/opt/gitty/bin/gitty"));
+        assert!(content.contains("Exec=\"/opt/gitty/bin/gitty\""));
         assert!(content.contains("Icon=gitty-dark\n"));
         assert!(content.contains("StartupWMClass=gitty"));
 
@@ -163,6 +181,18 @@ mod tests {
         let new_exe = std::path::PathBuf::from("/usr/local/bin/gitty");
         ensure_desktop_entry_in(&data_home, false, &new_exe).unwrap();
         let content3 = std::fs::read_to_string(&desktop_file).unwrap();
-        assert!(content3.contains("Exec=/usr/local/bin/gitty"));
+        assert!(content3.contains("Exec=\"/usr/local/bin/gitty\""));
+    }
+
+    #[test]
+    fn test_desktop_exec_quotes_paths_with_spaces_and_percent() {
+        assert_eq!(
+            desktop_exec_arg(std::path::Path::new("/home/me/My Apps/100% gitty/gitty")),
+            "\"/home/me/My Apps/100%% gitty/gitty\""
+        );
+        assert_eq!(
+            desktop_exec_arg(std::path::Path::new("/opt/gitty/bin/gitty")),
+            "\"/opt/gitty/bin/gitty\""
+        );
     }
 }

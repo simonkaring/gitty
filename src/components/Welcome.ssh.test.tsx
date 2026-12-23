@@ -121,6 +121,29 @@ it('shows and retries WSL discovery errors on Windows only', async () => {
   expect(container.querySelector('select')?.value).toBe('Ubuntu');
 });
 
+it('keeps a typed WSL path when a pending folder listing finishes', async () => {
+  document.documentElement.dataset.platform = 'windows';
+  let finishBrowse!: (folders: { name: string; path: string }[]) => void;
+  mocks.native.mockImplementation((command: string) => {
+    if (command === 'repository_recent') return Promise.resolve([]);
+    if (command === 'wsl_distributions') return Promise.resolve([{ name: 'Ubuntu' }]);
+    if (command === 'wsl_directories') return new Promise<{ name: string; path: string }[]>(resolve => { finishBrowse = resolve; });
+    return Promise.reject(new Error(`Unexpected command ${command}`));
+  });
+  await mount();
+  await click('Browse WSL');
+  await click('Browse');
+  const path = container.querySelector<HTMLInputElement>('#start-wsl-path')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, '/home/me');
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { finishBrowse([{ name: 'stale', path: '/stale' }]); });
+  expect(path.value).toBe('/home/me');
+  expect(container.textContent).not.toContain('stale');
+  expect(button('Browse')?.disabled).toBe(false);
+});
+
 it('does not request WSL discovery on non-Windows platforms', async () => {
   document.documentElement.dataset.platform = 'linux';
   await mount();

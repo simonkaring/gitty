@@ -104,9 +104,10 @@ five seconds; SSH every 30. Events only schedule `refresh()`, never bypass it:
 an event arriving during a read or write retries after it, a hidden tab or
 window keeps it pending, and bursts collapse into one read. An activation refresh
 clears events it covers before starting, retaining any event received during that
-read; activation while busy keeps a refresh pending. The backend coalesces
-(300 ms quiet, 2 s maximum) and drops object-store, Git-directory lock,
-access-only and Git-ignored working-path events. On Windows, `Modify(Any)` for
+read; activation while busy keeps a refresh pending. The backend coalesces (300 ms quiet, 2 s maximum) and drops object-store, Git-directory lock,
+access-only and Git-ignored working-path events. On Linux, Git-ignored working
+directories are also left out of watch registration to avoid exhausting inotify
+watches; other platforms watch recursively.[^watcher] On Windows, `Modify(Any)` for
 `.git` itself and existing `hooks`, `info`, or `logs` directories is also
 suppressed: `ReadDirectoryChangesW` does not identify the changed metadata
 field, while child entry changes are reported at their own paths. Other Git
