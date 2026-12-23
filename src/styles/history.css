@@ -286,6 +286,13 @@
 .commit-refs:focus-within {
   z-index: 4;
 }
+/* The stacked pills open over the rows below. Lift the owning row so those rows
+   (and Apple's per-row stacking contexts) do not cover or take the pointer. */
+.commit-row:has(.commit-refs:hover),
+.commit-row:has(.commit-refs:focus-within),
+.commit-row:has(.commit-refs .row-control-active) {
+  z-index: 5;
+}
 /* Hovering the primary pill reveals its full name, overlaying the graph. */
 .commit-refs > .ref-pill:hover,
 .commit-refs > .ref-pill:focus-visible {
