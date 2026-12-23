@@ -32,10 +32,10 @@ never retry automatically.
 Nothing else matters to most users until this is done.
 
 1. Linux: verify the new Unix session isolation, terminal restore on panic
-   and Ctrl-C, and askpass with a user's credential helper and SSH agent. Port
-   `scripts/test-tui.py` (Python `pty`) to run on Linux in CI.
-2. Linux writes are enabled (`cfg!(unix)`); the CI and live credential checks
-   above remain separate verification work.
+   and Ctrl-C, and askpass with a user's credential helper and SSH agent.
+   `scripts/test-tui.py` (Python `pty`) runs in the Linux CI workflow.
+2. Linux writes are enabled (`cfg!(unix)`); the CI run and live credential
+   checks remain separate verification work.
 3. Windows: confirm console isolation and that Windows OpenSSH calls our
    askpass helper. Add a ConPTY smoke test (or a documented manual checklist
    if automation isn't feasible), then turn on `WRITES` for Windows.
@@ -45,10 +45,16 @@ Nothing else matters to most users until this is done.
 
 macOS PTY smoke: `scripts/test-tui.py` passed 5 consecutive runs on 2026-12-23
 (Apple M1 Pro, macOS 27.2.1, Git 2.54.0, Rust 1.98.1) after `resize()` began to
-clear the captured screen so keys wait for the resized redraw. The smoke uses
-a local HTTP basic-auth fixture, not a real credential helper or SSH agent.
-Windows writes remain gated, Linux CI PTY is not set up, and real pinentry/GCM/
-SSH prompts are untested.
+clear the captured screen so keys wait for the resized redraw, and passed again
+after the terminal spawn change below. The smoke uses a local HTTP basic-auth
+fixture, not a real credential helper or SSH agent.
+
+Linux CI: `.github/workflows/checks.yml` runs frontend tests/build, formatting,
+headless compiler/tests, then `python3 scripts/test-tui.py` on `ubuntu-latest`
+for pushes and pull requests. The workflow has not been observed on GitHub
+Actions from this checkout, so Linux session isolation, terminal restore and
+live credential helpers remain unverified here. Windows writes remain gated,
+and real pinentry/GCM/SSH prompts are untested.
 
 Done when the smoke test passes in CI on Linux and has been run by hand on
 Windows, and the README no longer says writes are macOS-only.
@@ -142,28 +148,33 @@ macOS repeat on 2026-12-23 (Apple M1 Pro, macOS 27.2.1, Git 2.54.0, Rust
 1.98.1) on a newly generated 200,000-commit fixture: open 1,030 ms, 2,000 pages
 in 20,310 ms, layout/render 877 ms, and 50k/100k/150k/200k checkpoints at
 4.75/9.72/14.87/20.31 s (successive blocks 4.75, 4.97, 5.15, 5.44 s). Peak RSS
-is Linux-only (`VmHWM`) and reported `null`. The cause above was not isolated
-on macOS.
+is Linux-only (`VmHWM`) and reported `null`.
 
-Cause (measured, not yet fixed): the per-page `git cat-file --batch` spawn.
-Git's own time is flat (4 ms for the newest or oldest 100 commits). TUI-launched
-Git gets `pre_exec(setsid)` in `process::spawn_piped` for terminal isolation,
-which makes std use `fork()` instead of `posix_spawn`, and `fork()` cost grows
-with the TUI's resident memory (every loaded commit). With the hook disabled
-as an experiment, paging all 200k commits fell from 42.5 s to 14.1 s on the
-same machine, with flat 3.5 s per 50k commits. The cursor-map scan is not a
-factor (≤2,000 entries). Per page this is ~6 → ~13 ms at 200k commits deep,
-so it only matters when loading a whole very large history.
+Cause: the per-page `git cat-file --batch` spawn. Git's own time is flat (4 ms
+for the newest or oldest 100 commits). TUI-launched Git got `pre_exec(setsid)`
+in `process::spawn_piped` for terminal isolation, which made std use `fork()`
+instead of `posix_spawn`, and `fork()` cost grows with the TUI's resident memory
+(every loaded commit). On Linux, disabling the hook as an experiment cut paging
+from 42.5 s to 14.1 s with flat 3.5 s blocks; the cursor-map scan was not a
+factor (≤2,000 entries).
 
-The isolation itself must stay. Fix options, in order of preference:
-1. Use `CommandExt::setsid` (`POSIX_SPAWN_SETSID`) once `process_setsid` is
-   stable; still unstable on Rust 1.98.
-2. Call `posix_spawn` with `POSIX_SPAWN_SETSID` directly via `libc` for the
-   TUI path. Needs a replacement for `std::process::Child` in every
-   `spawn_piped` caller, so it's a large change.
-3. Keep TUI memory per commit lower; this reduces the slope but doesn't remove it. This empty-tree fixture is not a Linux-kernel checkout or a
-bound on repositories with many concurrent lanes, large files or thousands of
-refs; benchmark those before claiming general large-repository performance.
+Fixed on macOS and Linux by launching the terminal worker's children with direct
+`posix_spawn` plus `POSIX_SPAWN_SETSID` and a default SIGPIPE action. The child
+still gets its own session and process group for isolation and cleanup, other
+spawn paths keep `process_group(0)`, and a working-directory override or other
+Unix target keeps the `pre_exec` hook. New focused tests cover the isolated
+session, bounded file stdin and process-group cleanup; the PTY smoke still
+confirms a hook cannot open `/dev/tty`. Two runs after the fix on freshly
+generated 200,000-commit fixtures: 2,000 pages in 17,390 ms (open 1,055 ms,
+layout/render 750 ms; checkpoints 4.22/8.52/12.95/17.39 s), and 16,860 ms with
+`GITTY_TRACE_PROCESS=1` (open 913 ms, layout/render 733 ms; checkpoints
+4.14/8.49/12.69/16.86 s). In the traced run the median `git` spawn was flat at
+0.345/0.337/0.343 ms for the first/mid/last 100 launches, and successive 50k
+blocks were 4.14/4.35/4.19/4.17 s. The pre-fix run used the same host and
+script but a separately generated fixture; these are local observations, not a
+general speedup claim. This empty-tree fixture is not a Linux-kernel checkout
+or a bound on repositories with many concurrent lanes, large files or thousands
+of refs; benchmark those before claiming general large-repository performance.
 
 1. **Help overlay** (`?`): bindings for the current view, built from the
    same table the key handler uses so the two can't drift.

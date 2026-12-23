@@ -286,13 +286,21 @@ and search) without a commit-graph. Warm medians on `small` / `large-history` /
 14 ms, `rawGitFirst200` 15 / 509 / 11 / 6 ms. These are local observations on a
 fresh no-graph fixture set, not a speedup comparison against earlier macOS rows.
 
-`scripts/bench-tui.py --generate` generated a 200,000-commit synthetic merge
-fixture and ran the release `terminal_benchmark` on the same macOS host: open
-1,030 ms, 2,000 pages in 20,310 ms, layout/render 877 ms, and checkpoints at
-50k/100k/150k/200k commits of 4.75/9.72/14.87/20.31 s. The fixture uses empty
-trees and 2,000 merges; peak RSS reads Linux `/proc/self/status` `VmHWM` and was
-`null` on macOS. The [TUI parity plan](../tui-parity-plan.md) records the Linux
-per-page spawn cost and this repeat; it does not isolate the cause on macOS.[^tui-bench]
+`scripts/bench-tui.py --generate` generates a 200,000-commit synthetic merge
+fixture (empty trees, 2,000 merges) and runs the release `terminal_benchmark`;
+peak RSS reads Linux `/proc/self/status` `VmHWM` and is `null` on macOS. On the
+same macOS host on 2026-12-23, the pre-fix run opened in 1,030 ms, paged 2,000
+pages in 20,310 ms (layout/render 877 ms), with 50k/100k/150k/200k checkpoints at
+4.75/9.72/14.87/20.31 s. After the terminal worker switched from a
+`pre_exec(setsid)` fork hook to direct `posix_spawn` with `POSIX_SPAWN_SETSID`,
+two runs on newly generated fixtures measured 17,390 ms (open 1,055 ms,
+layout/render 750 ms; checkpoints 4.22/8.52/12.95/17.39 s) and 16,860 ms with
+`GITTY_TRACE_PROCESS=1` (open 913 ms, layout/render 733 ms; checkpoints
+4.14/8.49/12.69/16.86 s). In the traced run the median `git` spawn was flat at
+0.345/0.337/0.343 ms for the first/mid/last 100 launches. These are single-host
+observations on empty-tree fixtures, not a general large-repository or
+cross-platform speedup claim; the [TUI parity plan](../tui-parity-plan.md) and
+[process launch](../../crates/gitty-core/src/process.rs) hold the details.[^tui-bench][^process]
 
 The README also lists third-party numbers for the Linux kernel, collected rather
 than measured here on 2026-12-14: GitKraken Desktop 11.5 opens the repo in 1.7 s
@@ -335,5 +343,5 @@ Related: [working changes at scale](working-changes-at-scale.md) and
 [^windows-history-build]: Release configuration with a distinct binary and app identifier.
 [^windows-history-test]: Pending history rows and the canvas layout row count.
 [^experiments]: Large-diff workloads, comparisons, checks and decisions.
-[^tui-bench]: TUI 200k-commit paging benchmark script and macOS repeat.
+[^tui-bench]: TUI 200k-commit paging benchmark script and macOS pre/post-fix runs.
 [^clients]: Per-app UI checks, repository guard, focus fallback, soak sampling and installed size.

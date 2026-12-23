@@ -22,6 +22,8 @@ sources:
     resource: ../../crates/gitty-core/src/wsl_tests.rs
   - id: ssh-tests
     resource: ../../crates/gitty-core/src/ssh_tests.rs
+  - id: ci
+    resource: ../../.github/workflows/checks.yml
 ---
 
 # Demo and native verification
@@ -52,6 +54,7 @@ native dialogs, packaged webviews, or other platforms.[^bridge][^e2e]
 | Windows/WSL | On Windows, set `GITTY_WSL_TEST_DISTRO` and run `cargo test -p gitty-core wsl_tests` | Real distribution tests only when enabled; without the variable they return immediately. |
 | SSH transport | `npm run test:rust` on Unix runs `ssh_tests`, which substitute a shell double for the `ssh` client | Quoting, remote environment and stdin framing through a real shell; no authentication, host keys, network, Windows client or real remote host. Use the connect form's **Test connection** (`ssh_test`) for a real host and record its scope. |
 | Packaged desktop | Build and exercise on the target platform using the development guide's procedures | Native GUI, authentication, process cleanup, and installation require their own observations. |
+| Linux CI | `.github/workflows/checks.yml` on pushes and pull requests | Frontend tests/build, formatting, headless compiler/tests and the Linux TUI PTY smoke; it does not run packaged desktop or browser E2E suites. It had not been observed on GitHub Actions from this checkout.[^ci] |
 
 On Windows, the [npm Rust test runner](../../scripts/test-rust.mjs) isolates
 Git configuration from the host. Direct Cargo commands inherit it. The
@@ -97,3 +100,4 @@ Related: [platform boundaries](native-and-wsl-boundaries.md) and
 [^rust-tests]: Real Git repository fixtures and platform-specific tests.
 [^wsl-tests]: Conditional real-WSL test setup.
 [^ssh-tests]: SSH shell-double suite and what it deliberately does not exercise.
+[^ci]: Linux checks workflow for frontend, headless crates and the TUI PTY smoke.

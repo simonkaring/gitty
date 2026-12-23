@@ -129,9 +129,21 @@ signed artifact, live SSH or provider-account run.
   clear the captured screen so the test waits for the resized redraw before
   sending keys.
 - `scripts/bench-tui.py --generate` on a new 200,000-commit synthetic merge
-  fixture: release TUI opened in 1,030 ms, paged 2,000 pages in 20,310 ms with
-  877 ms layout/render time, and recorded 50k/100k/150k/200k commit checkpoints
-  at 4.75/9.72/14.87/20.31 s. Peak RSS is Linux-only and was `null` here.
+  fixture (before the spawn fix below): release TUI opened in 1,030 ms, paged
+  2,000 pages in 20,310 ms with 877 ms layout/render time, and recorded
+  50k/100k/150k/200k commit checkpoints at 4.75/9.72/14.87/20.31 s. Peak RSS is
+  Linux-only and was `null` here.
+- Replacing the TUI terminal worker's `pre_exec(setsid)` fork hook with direct
+  `posix_spawn` + `POSIX_SPAWN_SETSID` passed 25 focused `process` tests
+  (including a new isolated-session and bounded-file-input case), 9 `stream`
+  tests, `cargo fmt --all -- --check`, `npm run check:headless` and
+  `npm run test:headless`. `scripts/test-tui.py` passed again, including the
+  `/dev/tty` isolation hook. Two runs on freshly generated 200,000-commit
+  fixtures paged 2,000 pages in 17,390 ms and 16,860 ms (`GITTY_TRACE_PROCESS=1`),
+  with flat median `git` spawn near 0.34 ms across the traced run.
+- `.github/workflows/checks.yml` defines Linux frontend/headless checks and the
+  TUI PTY smoke for pushes and pull requests. It has not run on GitHub Actions
+  from this checkout, and no Linux/WSL runtime check was performed here.
 - `npm run bench:fixtures -- --force` rebuilt the four synthetic fixtures.
   `npm run bench:backend -- --repos ... --iterations 5` passed. Warm medians on
   `small` / `large-history` / `wide-status`: `open` 28 / 44 / 29 ms,

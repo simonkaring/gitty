@@ -14,6 +14,8 @@ sources:
     resource: ../../crates/gitty-core/src/operation_tests.rs
   - id: release
     resource: ../../.github/workflows/release.yml
+  - id: checks
+    resource: ../../.github/workflows/checks.yml
 ---
 
 # Engineering programme
@@ -335,8 +337,14 @@ On 2026-12-23, macOS arm64 host suites passed (frontend, Rust workspace,
 real-Git Chromium E2E, TUI PTY smoke, TUI paging and backend benchmarks).
 That run fixed the sidebar action menu on Shift+F10/ContextMenu, the E2E
 temp-path realpath comparison, Playwright Unix teardown and a TUI PTY resize
-race. Packaged desktop, signing/notarization, live SSH/provider accounts and
-Linux/WSL remain open; see [host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
+race. The TUI terminal worker also switched to direct `posix_spawn` with
+`POSIX_SPAWN_SETSID` for session isolation, cutting the 200k-commit paging
+benchmark from 20.3 s to 17.4/16.9 s with flat spawn latency.
+`.github/workflows/checks.yml` adds Linux frontend/headless checks and the TUI
+PTY smoke for pushes and pull requests, but has not been observed on GitHub
+Actions from this checkout.[^checks] Packaged desktop, signing/notarization,
+live SSH/provider accounts and Linux/WSL remain open; see
+[host evidence](../agent-native-platform-verification.md#macos-host-checks-2026-12-23).
 
 ## Phase 3
 
@@ -451,3 +459,4 @@ found no remaining code blockers for the Windows changes.
 [^tests]: Real-Git compatibility and search fixtures.
 [^operations]: Graph operation and conflict regression fixtures.
 [^release]: Tag-triggered build jobs.
+[^checks]: Linux checks workflow for frontend, headless crates and the TUI PTY smoke.
