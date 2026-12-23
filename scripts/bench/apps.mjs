@@ -4,12 +4,18 @@
 //
 //   node scripts/bench/apps.mjs [--repos a,b] [--runs 3] [--idle 30] [--apps gitty,gitkraken]
 //                               [--gitty <Gitty.app>] [--gitkraken <GitKraken.app>]
+//                               [--github-desktop <GitHub Desktop.app>] [--gitcraft <gitcraft.app>]
 //                               [--gitty-profile isolated|user]
 //
-// WARNING: quits running instances of both apps. Each app is launched through
-// LaunchServices (`open -a`) with the repository as an argument (`Gitty <path>`,
-// `GitKraken -p <path>`), so macOS attributes WebKit/Electron helper processes
-// to the app rather than to the terminal.
+// WARNING: quits running instances of the compared apps. Each app is launched
+// through LaunchServices (`open -a`) with the repository as an argument
+// (`Gitty <path>`, `GitKraken -p <path>`, `GitHub Desktop <path>`,
+// `gitcraft <path>`), so macOS attributes WebKit/Electron helper processes to
+// the app rather than to the terminal.
+// GitCraft keeps its open tabs in app.ron; the file is backed up, set to the
+// repository under test before each launch, and restored at the end.
+// GitHub Desktop must be onboarded once (its Welcome window has no command-line
+// switch); until then every launch shows the sign-in screen, not the repository.
 // The terminal needs Screen Recording permission for window capture.
 //
 // By default Gitty runs from an ad-hoc signed copy with its own bundle
@@ -24,7 +30,7 @@
 // --settle ms. It does not know what either app draws; inspect `changes` in
 // the JSON when a result looks surprising.
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -71,7 +77,32 @@ const APPS = {
     id: 'com.axosoft.gitkraken',
     argv: repo => ['-p', repo],
   },
+  'github-desktop': {
+    name: 'GitHub Desktop',
+    bundle: args['github-desktop'] ?? '/Applications/GitHub Desktop.app',
+    executable: 'Contents/MacOS/GitHub Desktop',
+    id: 'com.github.GitHubClient',
+    argv: repo => [repo],
+  },
+  gitcraft: {
+    name: 'GitCraft',
+    bundle: args.gitcraft ?? '/Applications/gitcraft.app',
+    executable: 'Contents/MacOS/gitcraft',
+    id: 'io.github.vancete.gitcraft',
+    argv: repo => [repo],
+    session: repo => seedGitcraft(repo),
+  },
 };
+
+// GitCraft restores every tab it had open, so give it the repository under test only.
+const gitcraftState = join(homedir(), 'Library/Application Support/gitcraft/app.ron');
+let gitcraftSaved = null;
+function seedGitcraft(repo) {
+  if (gitcraftSaved === null) gitcraftSaved = existsSync(gitcraftState) ? readFileSync(gitcraftState, 'utf8') : '';
+  if (!gitcraftSaved) return;
+  const tabs = `open:["${repo}"],active:0,recent:["${repo}"]`;
+  writeFileSync(gitcraftState, gitcraftSaved.replace(/open:\[[^\]]*\],active:\d+,recent:\[[^\]]*\]/, tabs));
+}
 const apps = String(args.apps ?? 'gitty,gitkraken').split(',').map(key => {
   const app = APPS[key];
   if (!app) throw new Error(`Unknown app ${key}`);
@@ -124,6 +155,7 @@ function family(pid) {
 
 async function measure(app, repo) {
   await quit(app);
+  app.session?.(repo);
   // The isolated copy starts every run with empty WebKit storage: only the launch tab.
   if (app.id === 'app.gitty.desktop.bench') await rm(join(homedir(), 'Library/WebKit/app.gitty.desktop.bench'), { recursive: true, force: true });
   const epoch = Date.now();
@@ -181,6 +213,8 @@ for (const repo of repos) {
     }
   }
 }
+
+if (apps.some(app => app.key === 'gitcraft') && gitcraftSaved) writeFileSync(gitcraftState, gitcraftSaved);
 
 await mkdir(join(dir, 'results'), { recursive: true });
 const out = join(dir, 'results', `apps-${report.date.replace(/[:.]/g, '-')}.json`);
